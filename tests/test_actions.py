@@ -74,11 +74,41 @@ def test_bo_and_thu_lai(env):
     assert _err(act.bo, pid).status == 409
 
 
-def test_actions_never_advance(env):
+def test_actions_never_advance(env, monkeypatch):
+    calls = []
+    monkeypatch.setattr(env.engine, "advance", lambda pid: calls.append(("advance", pid)))
+    monkeypatch.setattr(env.engine, "resume_all", lambda: calls.append(("resume_all",)))
     act = Actions(env.engine, env.store)
-    pid = act.giao("a", "auto")["pid"]
-    assert env.runner.calls == [] if hasattr(env.runner, "calls") else True
-    assert env.store.get_project(pid).status == "running"
+    pid = act.giao("a", "step")["pid"]
+
+    env.store.set_project(pid, status="error")
+    act.thu_lai(pid)
+    env.store.set_project(pid, status="awaiting_approval")
+    try:
+        act.duyet(pid)
+    except ActionError:
+        pass
+    act.cai_dat(default_mode="auto", schedule_enabled=True)
+    act.chi_tiet(pid)
+    act.bo(pid)
+    assert calls == []
+
+
+def test_enabling_schedule_writes_baseline_and_no_catch_up(env):
+    from datetime import datetime
+    from congty.scheduler import due_runs, _last_run
+    env.company.schedule.enabled = False
+    env.company.schedule.times = ["00:00"]
+    act = Actions(env.engine, env.store)
+    assert env.store.last_event("schedule") is None
+    act.cai_dat(schedule_enabled=True)
+    assert env.store.last_event("schedule") is not None
+    n = len([e for e in env.store.events(50) if e.kind == "schedule"])
+    act.cai_dat(schedule_enabled=True)  # đã bật: không thêm mốc
+    assert len([e for e in env.store.events(50) if e.kind == "schedule"]) == n
+    last = _last_run(env.store)
+    assert due_runs(env.company.schedule.model_copy(update={"enabled": True}), last,
+                    datetime.fromtimestamp(last.timestamp() + 5)) == 0
 
 
 def test_cai_dat(env):

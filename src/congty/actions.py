@@ -105,6 +105,9 @@ class Actions:
                 self._check_mode(default_mode)
                 self.store.set_setting("default_mode", default_mode)
             if schedule_enabled is not None:
+                if schedule_enabled and not _schedule_enabled(self.engine.company, self.store):
+                    # mốc nền: bật lịch không chạy bù các giờ đã qua trong ngày
+                    self.store.add_event("schedule", "Bật lịch")
                 self.store.set_setting("schedule_enabled", "1" if schedule_enabled else "0")
         self._wake()
         return {"default_mode": self.store.get_setting("default_mode") or DEFAULT_MODE,

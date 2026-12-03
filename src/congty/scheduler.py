@@ -102,8 +102,11 @@ def _wait(poll_seconds: float, wake: threading.Event | None, stop: threading.Eve
 def serve(engine: Engine, store: Store, poll_seconds: int = 60, once: bool = False,
           wake: threading.Event | None = None, stop: threading.Event | None = None) -> None:
     clear_busy(engine, store)
-    if _last_run(store) is None and schedule_enabled(engine.company, store):
-        # lần đầu: không chạy bù các giờ đã qua trước khi bật phục vụ
+    last = _last_run(store)
+    today = engine.clock().date()
+    # Mốc nền: không chạy bù các giờ đã qua. Khi lịch đang tắt, mọi mốc cũ đều vô nghĩa, nên
+    # đặt mốc mới nếu chưa có mốc hôm nay (bật lịch sau đó chỉ tính các giờ còn lại).
+    if last is None or (not schedule_enabled(engine.company, store) and last.date() != today):
         store.add_event("schedule", "Bắt đầu phục vụ")
     last_err: str | None = None
     try:

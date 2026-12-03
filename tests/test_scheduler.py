@@ -215,3 +215,34 @@ def test_serve_stop_preset_runs_one_iteration(tmp_path):
     serve(eng, store, poll_seconds=30, stop=stop)
     assert eng.resumed == 1
     store.close()
+
+
+def test_serve_disabled_startup_seeds_baseline_then_enable_no_burst(tmp_path):
+    store = Store(tmp_path / "a.db")
+    now_dt = datetime.fromtimestamp(time.time())
+    eng = FakeEngine(Schedule(enabled=False, times=["00:00"]), now_dt, store)
+    serve(eng, store, once=True)  # tắt: chỉ đặt mốc nền
+    assert store.last_event("schedule") is not None
+    store.set_setting("schedule_enabled", "1")
+    serve(eng, store, once=True)
+    assert eng.started == []  # mốc 00:00 đã qua nhưng không chạy bù
+    store.close()
+
+
+def test_serve_disabled_startup_reseeds_when_last_event_is_old(tmp_path):
+    store = Store(tmp_path / "a.db")
+    now_dt = datetime.fromtimestamp(time.time())
+    store.add_event("schedule", "cũ")
+    store._conn.execute("UPDATE events SET ts=ts-3*86400")
+    store._conn.commit()
+    eng = FakeEngine(Schedule(enabled=False, times=["00:00"]), now_dt, store)
+    serve(eng, store, once=True)
+    assert _last_ts(store) > time.time() - 60
+    store.set_setting("schedule_enabled", "1")
+    serve(eng, store, once=True)
+    assert eng.started == []
+    store.close()
+
+
+def _last_ts(store):
+    return store.last_event("schedule").ts
