@@ -15,7 +15,7 @@ from urllib.parse import unquote, urlsplit
 
 from ..actions import Actions, ActionError
 from ..engine import Engine
-from ..secrets_store import SecretsStore
+from ..secrets_store import SecretsCorrupt, SecretsStore
 from ..snapshot import snapshot
 from ..store import Store
 
@@ -159,6 +159,8 @@ def make_server(company, workers, db_path: Path, wake: threading.Event,
                     fn(store, engine, actions)
                 except ActionError as exc:
                     self._err(exc.status, str(exc))
+                except SecretsCorrupt as exc:  # thông báo rõ: tệp nào, phải làm gì
+                    self._err(500, str(exc))
                 except _BadRequest:
                     self._err(400, BAD_DATA)
                 except _CLIENT_GONE:

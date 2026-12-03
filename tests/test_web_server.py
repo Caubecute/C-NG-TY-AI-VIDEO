@@ -332,3 +332,19 @@ def test_tai_khoan_route_validation(srv_tk):
     st, h, b = req(e, "POST", "/api/tai-khoan/go", body={"id": 1},
                    headers={"Origin": "http://evil.example"})
     assert st == 403
+
+
+def test_tai_khoan_corrupt_secrets_500_with_clear_message(srv_tk):
+    e = srv_tk
+    path = e.tmp / "sec" / "secrets.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"{hong")
+    st, h, b = req(e, "GET", "/api/tai-khoan")
+    assert st == 500 and "application/json" in h["Content-Type"]
+    msg = json.loads(b)["loi"]
+    assert str(path.resolve()) in msg and "xóa" in msg
+    assert "Traceback" not in msg and "SecretsCorrupt" not in msg
+    st, r = jreq(e, "POST", "/api/tai-khoan/ung-dung",
+                 {"nen_tang": "meta", "client_id": "1234567890123", "client_secret": "s"})
+    assert st == 500 and r["loi"] == msg
+    assert path.read_bytes() == b"{hong"
