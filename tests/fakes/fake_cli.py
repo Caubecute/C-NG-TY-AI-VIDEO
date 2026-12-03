@@ -24,5 +24,20 @@ elif mode == "hang_child":
     import subprocess
     subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
     time.sleep(30)
+elif mode == "script":
+    import json
+    script = json.load(open(os.environ["FAKE_SCRIPT"], encoding="utf-8"))
+    if '"verdict"' in data:  # prompt của trưởng nhóm
+        verdict = {"verdict": "accept", "feedback": "Tốt", "next_instructions": "",
+                   "chosen_index": 1, "title": script.get("title", "Truyện thử")}
+        print(json.dumps(verdict, ensure_ascii=False))
+    else:
+        for marker, text in script["departments"].items():
+            if marker in data:
+                print(text)
+                break
+        else:
+            print("không khớp phòng ban nào", file=sys.stderr)
+            sys.exit(3)
 elif mode == "hang":
     time.sleep(30)
