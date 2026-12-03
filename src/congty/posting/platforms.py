@@ -34,8 +34,8 @@ PLATFORMS: dict[str, dict] = {
         "token_url": f"{GRAPH}/oauth/access_token",
         "api_base": GRAPH,
         "upload_base": f"https://graph-video.facebook.com/{GRAPH_VERSION}",
-        # tải tệp Reels (Facebook) / Reels resumable (Instagram): <rupload_base>/video-upload/<ver>/<id>
-        # và <rupload_base>/ig-api-upload/<ver>/<id>
+        # tải tệp Reels (Facebook) / Reels resumable (Instagram):
+        # <rupload_base>/video-upload/<ver>/<id> và <rupload_base>/ig-api-upload/<ver>/<id>
         "rupload_base": "https://rupload.facebook.com",
         "scopes": ["pages_show_list", "pages_read_engagement", "pages_manage_posts",
                    "publish_video"],

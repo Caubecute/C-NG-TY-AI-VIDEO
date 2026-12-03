@@ -3,6 +3,7 @@
 Trạng thái: `cho` → `dang_tai` → `da_dang` | `loi`. Mỗi (dự án, tài khoản, tệp) chỉ có một dòng;
 Thử lại dùng lại chính dòng đó. Lỗi tạm thời thử lại sau 5 phút, 30 phút, 2 giờ (tối đa 3 lần
 thử lại); lỗi vĩnh viễn dừng ngay. Tài khoản cần đăng nhập lại: bài giữ `cho`, không tốn lượt.
+Hết hạn mức đăng trong ngày (`PlatformError.retry_after`): hẹn lại sau đó, không tốn lượt.
 Thời gian là số giây epoch do người gọi truyền vào (đồng hồ của engine) để test điều khiển được."""
 from __future__ import annotations
 
@@ -434,7 +435,8 @@ def _process_one(store: Store, secrets: SecretsStore, uploaders: dict[str, Uploa
         token = oauth.access_token(account.id, store, secrets)
         res = upload(post, account, token, path, settings)
     except PlatformError as exc:
-        _failed(store, post, account, exc.message, exc.permanent, now, log)
+        _failed(store, post, account, exc.message, exc.permanent, now, log,
+                retry_after=getattr(exc, "retry_after", None))
         return
     except Exception as exc:  # noqa: BLE001 - lỗi bất ngờ khi tải: coi như tạm thời
         _failed(store, post, account, f"{type(exc).__name__}: {exc}"[:300], False, now, log)
@@ -450,7 +452,7 @@ def _process_one(store: Store, secrets: SecretsStore, uploaders: dict[str, Uploa
 
 
 def _failed(store: Store, post: Post, account: _acc.Account, message: str, permanent: bool,
-            now: float, log) -> None:
+            now: float, log, retry_after: float | None = None) -> None:
     cur = _acc.get_account(store, account.id)
     if cur is not None and cur.status != "ok":
         # cần đăng nhập lại: giữ nguyên chờ, không tốn lượt (oauth đã báo một lần)
@@ -460,6 +462,12 @@ def _failed(store: Store, post: Post, account: _acc.Account, message: str, perma
     if permanent:
         _set(store, post.id, "dang_tai", status="loi", error=message, next_try_at=None)
         log("error", f"Đăng lỗi ({label}): {message}", post.project_id, toast=True)
+        return
+    if retry_after is not None and retry_after > 0:
+        # hết hạn mức đăng trong ngày: hẹn lại, không tính lượt thử
+        _set(store, post.id, "dang_tai", status="cho", error=message,
+             next_try_at=now + float(retry_after))
+        log("post", f"Chưa đăng ({label}): {message}", post.project_id)
         return
     attempts = post.attempts + 1
     if attempts > MAX_RETRIES:

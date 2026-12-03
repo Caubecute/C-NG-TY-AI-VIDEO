@@ -9,7 +9,8 @@ from congty.posting import accounts as acc
 from congty.posting import platforms
 from congty.posting.accounts import Account
 from congty.posting.http import PlatformError
-from congty.posting.outbox import Post, UploadResult, get_post, process_due
+from congty.posting.http import DAILY_CAP_MESSAGE, until_after_midnight
+from congty.posting.outbox import RECOVER_MESSAGE, Post, UploadResult, get_post, process_due
 from congty.secrets_store import SecretsStore
 from congty.store import Store
 from fakes.fake_platforms import DROP, FakePlatforms
@@ -30,6 +31,21 @@ def fake():
     yield f
     platforms.override_base_urls({})
     f.stop()
+
+
+@pytest.fixture(autouse=True)
+def fast_clock(monkeypatch):
+    """Đồng hồ giả cho poll (khoảng chờ tối thiểu 1 s vẫn chạy tức thì); ffprobe tắt."""
+    from congty.posting.uploaders import _common
+    clock = {"t": 1000.0, "slept": []}
+
+    def fake_sleep(sec):
+        clock["slept"].append(sec)
+        clock["t"] += sec
+    monkeypatch.setattr(_common, "sleep", fake_sleep)
+    monkeypatch.setattr(_common, "monotonic", lambda: clock["t"])
+    monkeypatch.setattr(_common, "video_duration", lambda path: None)
+    return clock
 
 
 @pytest.fixture
@@ -234,27 +250,21 @@ def test_tiktok_error_code_in_200_body(fake, up, tmp_path):
     assert e.value.permanent and "banned" in e.value.message
 
 
-def test_tiktok_poll_timeout_temporary(fake, up, tmp_path):
+def test_tiktok_poll_timeout_is_recover_not_retried(fake, up, tmp_path):
+    """Sau khúc cuối TikTok đã bắt đầu đăng: quá hạn chờ → lỗi vĩnh viễn RECOVER (Q12)."""
     fake.tiktok_status_seq = ["PROCESSING_UPLOAD"]
     t0 = time.monotonic()
     with pytest.raises(PlatformError) as e:
-        run(up, "tiktok", tmp_path, 1000, upload_poll_timeout_seconds="0.3",
-            upload_poll_interval_seconds="0.05")
-    assert not e.value.permanent
+        run(up, "tiktok", tmp_path, 1000, upload_poll_timeout_seconds="3",
+            upload_poll_interval_seconds="1")
+    assert e.value.permanent and e.value.message.startswith(RECOVER_MESSAGE)
+    assert "TikTok chưa xử lý xong" in e.value.message
     assert time.monotonic() - t0 < 5
     assert len(fake.find("tiktok", "POST", r"/api/post/publish/status/fetch/")) >= 2
 
 
-def test_poll_uses_injectable_sleep_and_default_ten_minutes(fake, up, tmp_path, monkeypatch):
-    from congty.posting.uploaders import _common
-    clock = {"t": 1000.0}
-    slept = []
-
-    def fake_sleep(s):
-        slept.append(s)
-        clock["t"] += s
-    monkeypatch.setattr(_common, "sleep", fake_sleep)
-    monkeypatch.setattr(_common, "monotonic", lambda: clock["t"])
+def test_poll_uses_injectable_sleep_and_default_ten_minutes(fake, up, tmp_path, fast_clock):
+    slept = fast_clock["slept"]
     fake.tiktok_status_seq = ["PROCESSING_UPLOAD"]
     s = settings()
     del s["upload_poll_timeout_seconds"], s["upload_poll_interval_seconds"]
@@ -262,8 +272,17 @@ def test_poll_uses_injectable_sleep_and_default_ten_minutes(fake, up, tmp_path, 
     with pytest.raises(PlatformError) as e:
         up.REGISTRY["tiktok"](make_post("tiktok"), make_account("tiktok"), TOKENS["tiktok"],
                               path, s)
-    assert not e.value.permanent
+    assert e.value.permanent and RECOVER_MESSAGE in e.value.message
     assert 595 <= sum(slept) <= 615  # mặc định 10 phút
+    assert set(slept) == {5.0}  # khoảng chờ mặc định 5 s
+
+
+def test_poll_interval_floor_one_second():
+    from congty.posting.uploaders._common import poll_limits
+    assert poll_limits({"upload_poll_interval_seconds": "0.01"}) == (600.0, 1.0)
+    assert poll_limits({"upload_poll_timeout_seconds": "30",
+                        "upload_poll_interval_seconds": "7"}) == (30.0, 7.0)
+    assert poll_limits({"upload_poll_interval_seconds": "abc"}) == (600.0, 5.0)
 
 
 # ------------------------------------------------------------------ Facebook
@@ -274,8 +293,9 @@ def test_facebook_reel_happy_path(fake, up, tmp_path):
     vid = next(k for k in fake.uploads if k.startswith("fbreel"))
     assert seq == [("POST", "/api/P1/video_reels"),
                    ("POST", f"/rupload/video-upload/{platforms.GRAPH_VERSION}/{vid}"),
-                   ("POST", "/api/P1/video_reels")]
-    start, rup, finish = fake.requests
+                   ("POST", "/api/P1/video_reels"),
+                   ("GET", f"/api/{vid}"), ("GET", f"/api/{vid}")]  # chờ đăng xong
+    start, rup, finish = fake.requests[:3]
     assert start.form["upload_phase"] == "start" and start.bearer == TOKENS["facebook"]
     assert rup.headers["authorization"] == f"OAuth {TOKENS['facebook']}"
     assert rup.headers["offset"] == "0" and rup.headers["file_size"] == str(size)
@@ -348,9 +368,9 @@ def test_ig_status_error_permanent(fake, up, tmp_path):
 def test_ig_poll_timeout_temporary(fake, up, tmp_path):
     fake.ig_status_seq = ["IN_PROGRESS"]
     with pytest.raises(PlatformError) as e:
-        run(up, "instagram", tmp_path, 1000, kind="reel", upload_poll_timeout_seconds="0.2",
-            upload_poll_interval_seconds="0.05")
-    assert not e.value.permanent
+        run(up, "instagram", tmp_path, 1000, kind="reel", upload_poll_timeout_seconds="3")
+    assert not e.value.permanent  # chưa media_publish: tải lại an toàn
+    assert not fake.find("instagram", "POST", r"/api/IG1/media_publish")
 
 
 def test_ig_permalink_failure_still_returns_result(fake, up, tmp_path):
@@ -362,22 +382,26 @@ def test_ig_permalink_failure_still_returns_result(fake, up, tmp_path):
 
 
 # ------------------------------------------------------------------ lỗi
-@pytest.mark.parametrize("platform,method,pattern,kind", [
-    ("youtube", "PUT", r"/upload/videos", "short"),
-    ("tiktok", "PUT", r"/upload-video/.+", "short"),
-    ("facebook", "POST", r"/rupload/.+", "reel"),
-    ("facebook", "POST", r"/upload/P1/videos", "page_video"),
-    ("instagram", "POST", r"/rupload/.+", "reel"),
+@pytest.mark.parametrize("platform,method,pattern,kind,size", [
+    ("youtube", "PUT", r"/upload/videos", "short", CHUNK + 10),  # khúc đầu + hỏi phiên đều rớt
+    ("tiktok", "PUT", r"/upload-video/.+", "short", 2 * CHUNK),  # khúc đầu (chưa phải cuối)
+    ("facebook", "POST", r"/rupload/.+", "reel", 1000),
+    ("facebook", "POST", r"/upload/P1/videos", "page_video", 1000),
+    ("instagram", "POST", r"/rupload/.+", "reel", 1000),
 ])
-def test_upload_network_drop_is_temporary(fake, up, tmp_path, platform, method, pattern, kind):
+def test_upload_network_drop_is_temporary(fake, up, tmp_path, platform, method, pattern, kind,
+                                          size):
+    if platform == "youtube":
+        fake.respond_once(platform, method, pattern, DROP)
     if kind == "page_video":  # rớt ở khúc transfer, không phải lúc start
         fake.respond_once("facebook", "POST", r"/upload/P1/videos",
                           (200, {"video_id": "v9", "upload_session_id": "s9",
                                  "start_offset": "0", "end_offset": "1000"}))
     fake.respond_once(platform, method, pattern, DROP)
     with pytest.raises(PlatformError) as e:
-        run(up, platform, tmp_path, 1000, kind=kind)
+        run(up, platform, tmp_path, size, kind=kind)
     assert e.value.permanent is False
+    assert RECOVER_MESSAGE not in e.value.message
     assert TOKENS[platform] not in e.value.message
 
 
@@ -415,12 +439,13 @@ def test_rupload_retriable_debug_info_is_temporary(fake, up, tmp_path):
     assert e.value.permanent is False
 
 
-def test_youtube_5xx_on_chunk_is_temporary(fake, up, tmp_path):
+def test_youtube_5xx_on_chunk_queries_session_and_resumes(fake, up, tmp_path):
     fake.respond_once("youtube", "PUT", r"/upload/videos",
                       (503, {"error": {"code": 503, "message": "Backend Error"}}))
-    with pytest.raises(PlatformError) as e:
-        run(up, "youtube", tmp_path, 1000)
-    assert e.value.permanent is False and "Backend Error" in e.value.message
+    res, path = run(up, "youtube", tmp_path, 1000)
+    ranges = [r.headers["content-range"] for r in fake.find("youtube", "PUT")]
+    assert ranges == ["bytes 0-999/1000", "bytes */1000", "bytes 0-999/1000"]
+    assert res.url.startswith("https://www.youtube.com/watch?v=")
 
 
 def test_empty_file_is_permanent(fake, up, tmp_path):
@@ -499,7 +524,9 @@ def test_outbox_drop_retries_and_400_stops_other_accounts_unaffected(fake, tmp_p
                 " scheduled_at, status, attempts, created_at) VALUES (?,?,?,?,?,?,?,?,'cho',0,?)",
                 (pid, accts[p].id, p, kind, "video/phan_01.mp4", "T - Phần 1", "cap", now, now))
     ids = {r["platform"]: r["id"] for r in store._conn.execute("SELECT id, platform FROM posts")}
-    fake.respond_once("youtube", "PUT", r"/upload/videos", DROP)
+    (folder / "video" / "phan_01.mp4").write_bytes(b"x" * (CHUNK + 10))
+    fake.respond_once("youtube", "PUT", r"/upload/videos", DROP)  # rớt giữa chừng (khúc 1)
+    fake.respond_once("youtube", "PUT", r"/upload/videos", DROP)  # hỏi phiên cũng rớt
     fake.respond_once("tiktok", "POST", r"/api/post/publish/video/init/",
                       (400, {"error": {"code": "invalid_param", "message": "Video quá dài"}}))
     process_due(store, secrets, REGISTRY, now, log=lambda *a, **k: None)
@@ -523,3 +550,286 @@ def test_tiktok_caption_cut_by_utf16_units():
     big = 9_000 * MiB  # > 1000 khúc 8 MiB → nới khúc
     chunk, count = chunk_plan(big)
     assert count <= 1000 and chunk <= 64 * 1000 * 1000 and big - chunk * (count - 1) < 128e6
+
+
+# ------------------------------------------------------------------ Q12: sau điểm cam kết
+def assert_recover(e):
+    assert e.value.permanent is True
+    assert e.value.message.startswith(RECOVER_MESSAGE + " (")
+    assert all(t not in e.value.message for t in TOKENS.values())
+
+
+def test_youtube_drop_mid_chunk_resumes_via_session_query(fake, up, tmp_path):
+    fake.respond_once("youtube", "PUT", r"/upload/videos", DROP)
+    size = CHUNK + 100
+    res, path = run(up, "youtube", tmp_path, size)
+    ranges = [r.headers["content-range"] for r in fake.find("youtube", "PUT")]
+    assert ranges == [f"bytes 0-{CHUNK - 1}/{size}", f"bytes */{size}",
+                      f"bytes 0-{CHUNK - 1}/{size}", f"bytes {CHUNK}-{size - 1}/{size}"]
+    q = fake.find("youtube", "PUT")[1]
+    assert q.body == b"" and q.bearer == TOKENS["youtube"]
+    sid = q.query["upload_id"]
+    assert sha(fake.bytes_of(sid)) == sha(path.read_bytes()) and res.remote_id
+
+
+def test_youtube_final_chunk_lost_response_query_finds_video(fake, up, tmp_path):
+    """Khúc cuối đã tới máy chủ nhưng phản hồi mất: hỏi phiên → 201 có mã → thành công."""
+    def lost(f, r):
+        FakePlatforms._yt_put(f, r)  # máy chủ nhận đủ, tạo video
+        return DROP
+    fake.add_route("youtube", "PUT", r"/upload/videos", lambda f, r: (
+        fake._routes.pop(0), lost(f, r))[1])  # chỉ lần đầu
+    res, _ = run(up, "youtube", tmp_path, 1000)
+    puts = fake.find("youtube", "PUT")
+    assert [r.headers["content-range"] for r in puts] == ["bytes 0-999/1000", "bytes */1000"]
+    assert res.remote_id.startswith("ytvid") and len(fake.find("youtube", "POST")) == 1
+
+
+def test_youtube_final_chunk_drop_and_query_fails_is_recover(fake, up, tmp_path):
+    fake.respond_once("youtube", "PUT", r"/upload/videos", DROP)
+    fake.respond_once("youtube", "PUT", r"/upload/videos", DROP)
+    with pytest.raises(PlatformError) as e:
+        run(up, "youtube", tmp_path, 1000)
+    assert_recover(e)
+
+
+def test_youtube_final_201_without_id_is_recover(fake, up, tmp_path):
+    fake.respond_once("youtube", "PUT", r"/upload/videos", (201, {"kind": "youtube#video"}))
+    with pytest.raises(PlatformError) as e:
+        run(up, "youtube", tmp_path, 1000)
+    assert_recover(e)
+
+
+def test_tiktok_final_chunk_drop_is_recover(fake, up, tmp_path):
+    fake.respond_once("tiktok", "PUT", r"/upload-video/.+", DROP)
+    with pytest.raises(PlatformError) as e:
+        run(up, "tiktok", tmp_path, 1000)
+    assert_recover(e)
+    assert not fake.find("tiktok", "POST", r"/api/post/publish/status/fetch/")
+
+
+def test_tiktok_transient_status_errors_are_retried_within_poll(fake, up, tmp_path):
+    fake.respond_once("tiktok", "POST", r"/api/post/publish/status/fetch/", DROP)
+    fake.respond_once("tiktok", "POST", r"/api/post/publish/status/fetch/",
+                      (500, {"error": {"code": "internal_error", "message": "lỗi"}}))
+    res, _ = run(up, "tiktok", tmp_path, 1000)
+    assert res.remote_id.startswith("v_pub_file~")
+    assert len(fake.find("tiktok", "POST", r"/api/post/publish/status/fetch/")) == 4
+
+
+def test_tiktok_status_fetch_failing_until_timeout_is_recover(fake, up, tmp_path):
+    fake.add_route("tiktok", "POST", r"/api/post/publish/status/fetch/", lambda f, r: DROP)
+    with pytest.raises(PlatformError) as e:
+        run(up, "tiktok", tmp_path, 1000, upload_poll_timeout_seconds="5")
+    assert_recover(e)
+    assert "Lỗi mạng" in e.value.message
+
+
+def test_facebook_reel_finish_drop_is_recover(fake, up, tmp_path):
+    fake.respond_once("facebook", "POST", r"/api/P1/video_reels",
+                      (200, {"video_id": "fbreel77"}))
+    fake.uploads["fbreel77"] = {"data": bytearray(), "page": "P1", "kind": "reel"}
+    fake.respond_once("facebook", "POST", r"/api/P1/video_reels", DROP)
+    with pytest.raises(PlatformError) as e:
+        run(up, "facebook", tmp_path, 1000, kind="reel")
+    assert_recover(e)
+
+
+def test_facebook_reel_finish_without_success_is_recover(fake, up, tmp_path):
+    fake.respond_once("facebook", "POST", r"/api/P1/video_reels",
+                      (200, {"video_id": "fbreel78"}))
+    fake.uploads["fbreel78"] = {"data": bytearray(), "page": "P1", "kind": "reel"}
+    fake.respond_once("facebook", "POST", r"/api/P1/video_reels", (200, {"success": False}))
+    with pytest.raises(PlatformError) as e:
+        run(up, "facebook", tmp_path, 1000, kind="reel")
+    assert_recover(e)
+
+
+def test_facebook_reel_polls_status_until_published(fake, up, tmp_path):
+    res, _ = run(up, "facebook", tmp_path, 1000, kind="reel")
+    gets = fake.find("facebook", "GET", r"/api/fbreel\d+")
+    assert len(gets) == 2 and all(g.query["fields"] == "status" for g in gets)
+    assert all(g.bearer == TOKENS["facebook"] for g in gets)
+    assert res.url == f"https://www.facebook.com/reel/{res.remote_id}"
+
+
+def test_facebook_reel_processing_error_is_permanent(fake, up, tmp_path):
+    fake.fb_reel_status_seq = [{"video_status": "error", "processing_phase": {
+        "status": "error", "error": {"message": "Tỉ lệ khung hình không hỗ trợ"}}}]
+    with pytest.raises(PlatformError) as e:
+        run(up, "facebook", tmp_path, 1000, kind="reel")
+    assert e.value.permanent and "Tỉ lệ khung hình không hỗ trợ" in e.value.message
+    assert RECOVER_MESSAGE not in e.value.message
+
+
+def test_facebook_reel_status_timeout_is_recover(fake, up, tmp_path):
+    fake.fb_reel_status_seq = [{"video_status": "processing",
+                                "publishing_phase": {"status": "not_started"}}]
+    with pytest.raises(PlatformError) as e:
+        run(up, "facebook", tmp_path, 1000, kind="reel", upload_poll_timeout_seconds="5")
+    assert_recover(e)
+
+
+def test_facebook_page_video_finish_drop_is_recover(fake, up, tmp_path):
+    def drop_finish(f, r):
+        if b"finish" in r.body:
+            return DROP
+        return FakePlatforms._fb_page_video(f, r)
+    fake.add_route("facebook", "POST", r"/upload/([^/]+)/videos", drop_finish)
+    with pytest.raises(PlatformError) as e:
+        run(up, "facebook", tmp_path, 1000, kind="page_video")
+    assert_recover(e)
+
+
+def test_instagram_publish_drop_is_recover(fake, up, tmp_path):
+    fake.ig_status_seq = ["FINISHED"]
+    fake.respond_once("instagram", "POST", r"/api/IG1/media_publish", DROP)
+    with pytest.raises(PlatformError) as e:
+        run(up, "instagram", tmp_path, 1000, kind="reel")
+    assert_recover(e)
+
+
+def test_instagram_publish_without_id_is_recover(fake, up, tmp_path):
+    fake.ig_status_seq = ["FINISHED"]
+    fake.respond_once("instagram", "POST", r"/api/IG1/media_publish", (200, {}))
+    with pytest.raises(PlatformError) as e:
+        run(up, "instagram", tmp_path, 1000, kind="reel")
+    assert_recover(e)
+
+
+def test_recover_error_goes_to_loi_without_retry(fake, tmp_path):
+    from congty.posting.uploaders import REGISTRY
+    store, secrets, ids = _outbox_setup(tmp_path, ("instagram",), "reel")
+    fake.ig_status_seq = ["FINISHED"]
+    fake.respond_once("instagram", "POST", r"/api/IG1/media_publish", DROP)
+    process_due(store, secrets, REGISTRY, time.time(), log=lambda *a, **k: None)
+    p = get_post(store, ids["instagram"])
+    assert p.status == "loi" and p.error.startswith(RECOVER_MESSAGE) and p.next_try_at is None
+    store.close()
+
+
+# ------------------------------------------------------------------ Q13: hạn mức / tốc độ
+def _outbox_setup(tmp_path, plats, kind="short", size=5000):
+    store = Store(tmp_path / "congty.db")
+    secrets = SecretsStore(tmp_path / "sec" / "secrets.json")
+    pid = store.create_project("video_ai", "truyện", "auto", False)
+    folder = tmp_path / "du_an"
+    (folder / "video").mkdir(parents=True)
+    (folder / "video" / "phan_01.mp4").write_bytes(b"x" * size)
+    store.set_project(pid, folder=str(folder), title="T", status="done")
+    now = time.time()
+    ids = {}
+    for p in plats:
+        a = acc.upsert_account(store, p, REMOTE[p], f"TK {p}")
+        secrets.set(acc.token_key(a.id), {"access_token": TOKENS[p],
+                                          "expires_at": now + 30 * 86400})
+        with store._conn:
+            cur = store._conn.execute(
+                "INSERT INTO posts (project_id, account_id, platform, kind, file, title, caption,"
+                " scheduled_at, status, attempts, created_at) VALUES (?,?,?,?,?,?,?,?,'cho',0,?)",
+                (pid, a.id, p, kind, "video/phan_01.mp4", "T - Phần 1", "cap", now, now))
+        ids[p] = cur.lastrowid
+    return store, secrets, ids
+
+
+def test_tiktok_403_daily_cap_waits_until_after_midnight_without_attempt(fake, tmp_path):
+    from datetime import datetime, timedelta
+
+    from congty.posting.uploaders import REGISTRY
+    store, secrets, ids = _outbox_setup(tmp_path, ("tiktok",))
+    fake.respond_once("tiktok", "POST", r"/api/post/publish/video/init/",
+                      (403, {"error": {"code": "spam_risk_too_many_posts",
+                                       "message": "daily post cap reached"}}))
+    now = time.time()
+    process_due(store, secrets, REGISTRY, now, log=lambda *a, **k: None)
+    p = get_post(store, ids["tiktok"])
+    midnight = (datetime.now() + timedelta(days=1)).replace(hour=0, minute=0, second=0,
+                                                            microsecond=0).timestamp()
+    assert p.status == "cho" and p.attempts == 0
+    assert midnight + 590 <= p.next_try_at <= midnight + 610 + 5
+    assert DAILY_CAP_MESSAGE in p.error
+    store.close()
+
+
+def test_tiktok_daily_cap_in_200_body(fake, up, tmp_path):
+    fake.respond_once("tiktok", "POST", r"/api/post/publish/creator_info/query/",
+                      (200, {"data": {}, "error": {"code": "reached_active_user_cap",
+                                                   "message": "cap", "log_id": "x"}}))
+    with pytest.raises(PlatformError) as e:
+        run(up, "tiktok", tmp_path, 1000)
+    assert not e.value.permanent and e.value.retry_after and DAILY_CAP_MESSAGE in e.value.message
+
+
+def test_youtube_403_rate_limit_is_temporary(fake, up, tmp_path):
+    fake.respond_once("youtube", "POST", r"/upload/videos", (403, {"error": {
+        "code": 403, "message": "Rate limit", "errors": [{"reason": "rateLimitExceeded"}]}}))
+    with pytest.raises(PlatformError) as e:
+        run(up, "youtube", tmp_path, 1000)
+    assert e.value.permanent is False and e.value.retry_after is None
+
+
+def test_youtube_quota_exceeded_is_daily_cap(fake, up, tmp_path):
+    fake.respond_once("youtube", "POST", r"/upload/videos", (403, {"error": {
+        "code": 403, "message": "quota", "errors": [{"reason": "quotaExceeded"}]}}))
+    with pytest.raises(PlatformError) as e:
+        run(up, "youtube", tmp_path, 1000)
+    assert e.value.permanent is False and e.value.retry_after > 600
+
+
+def test_meta_code_4_is_temporary(fake, up, tmp_path):
+    fake.respond_once("facebook", "POST", r"/api/P1/video_reels", (400, {"error": {
+        "message": "Application request limit reached", "code": 4}}))
+    with pytest.raises(PlatformError) as e:
+        run(up, "facebook", tmp_path, 1000, kind="reel")
+    assert e.value.permanent is False and e.value.retry_after is None
+
+
+def test_ig_publish_daily_cap_is_rescheduled_not_recover(fake, up, tmp_path):
+    """Từ chối rõ ràng vì hạn mức (chưa đăng) ở media_publish: hẹn lại, không RECOVER."""
+    fake.ig_status_seq = ["FINISHED"]
+    fake.respond_once("instagram", "POST", r"/api/IG1/media_publish", (400, {"error": {
+        "message": "Too many posts", "code": 9, "error_subcode": 2207042}}))
+    with pytest.raises(PlatformError) as e:
+        run(up, "instagram", tmp_path, 1000, kind="reel")
+    assert e.value.permanent is False and e.value.retry_after
+    assert RECOVER_MESSAGE not in e.value.message
+
+
+def test_classify_error_codes():
+    from datetime import datetime
+
+    from congty.posting.http import classify_error
+    g = lambda r: {"error": {"code": 403, "message": "x", "errors": [{"reason": r}]}}  # noqa
+    assert classify_error(g("rateLimitExceeded")) == "transient"
+    assert classify_error(g("userRateLimitExceeded")) == "transient"
+    assert classify_error(g("quotaExceeded")) == "daily"
+    assert classify_error(g("forbidden")) is None
+    assert classify_error({"error": {"code": "spam_risk_too_many_posts"}}) == "daily"
+    assert classify_error({"error": {"code": "rate_limit_exceeded"}}) == "transient"
+    assert classify_error({"error": {"code": "invalid_param"}}) is None
+    for code in (4, 17, 32, 613):
+        assert classify_error({"error": {"code": code}}) == "transient"
+    assert classify_error({"error": {"code": 100, "is_transient": True}}) == "transient"
+    assert classify_error({"error": {"code": 9}}) == "daily"
+    assert classify_error({"error": {"code": 100, "error_subcode": 2207042}}) == "daily"
+    assert classify_error({"error": {"code": 100}}) is None
+    assert until_after_midnight(datetime(2026, 12, 3, 23, 0)) == 3600 + 600
+
+
+# ------------------------------------------------------------------ Q14
+def test_youtube_description_cut_by_utf8_bytes():
+    from congty.posting.uploaders.youtube import _metadata
+    post = make_post("youtube", caption="Đường về nhà ma ám " * 600)
+    desc = _metadata(post, {})["snippet"]["description"]
+    assert len(desc.encode("utf-8")) <= 5000 and len(desc.encode("utf-8")) > 4990
+    assert "�" not in desc
+
+
+def test_tiktok_too_long_for_creator_is_permanent_before_upload(fake, up, tmp_path, monkeypatch):
+    from congty.posting.uploaders import _common
+    monkeypatch.setattr(_common, "video_duration", lambda path: 700.0)  # creator max 600
+    with pytest.raises(PlatformError) as e:
+        run(up, "tiktok", tmp_path, 1000)
+    assert e.value.permanent and "700" in e.value.message and "600" in e.value.message
+    assert not fake.find("tiktok", "POST", r"/api/post/publish/video/init/")
+    assert not fake.find("tiktok", "PUT")

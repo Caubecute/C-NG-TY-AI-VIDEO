@@ -97,6 +97,11 @@ class FakePlatforms:
         self.ig_status_seq = ["IN_PROGRESS", "FINISHED"]
         self.ig_status_text = ""
         self.fb_transfer_chunk = 4 * 1024 * 1024  # Graph tự chọn cỡ khúc (start/end_offset)
+        # trạng thái Reels sau finish (GET /{video_id}?fields=status), giữ phần tử cuối mãi
+        self.fb_reel_status_seq = [
+            {"video_status": "processing", "publishing_phase": {"status": "in_progress"}},
+            {"video_status": "ready", "publishing_phase": {"status": "complete",
+                                                           "publish_status": "published"}}]
         self._seq = 0
         self._install_oauth_routes()
         self._install_upload_routes()
@@ -317,6 +322,7 @@ class FakePlatforms:
         self.add_route("tiktok", "POST", r"/api/post/publish/status/fetch/", F._tt_status)
         self.add_route("facebook", "POST", r"/api/([^/]+)/video_reels", F._fb_reels)
         self.add_route("facebook", "POST", r"/upload/([^/]+)/videos", F._fb_page_video)
+        self.add_route("facebook", "GET", r"/api/([^/]+)", F._fb_get)
         for p in ("facebook", "instagram"):
             self.add_route(p, "POST", r"/rupload/(video-upload|ig-api-upload)/([^/]+)/([^/]+)",
                            F._rupload)
@@ -355,6 +361,12 @@ class FakePlatforms:
         if not self._authorized(r):
             return 401, {"error": {"code": 401, "message": "Invalid Credentials"}}
         up = self.uploads.get(r.query.get("upload_id", ""))
+        if up is not None and r.headers.get("content-range") == f"bytes */{up['size']}":
+            if not r.body and "video" in up:  # hỏi trạng thái phiên
+                return 201, up["video"]
+            if not r.body:
+                rng_h = {"Range": f"bytes=0-{len(up['data']) - 1}"} if up["data"] else {}
+                return 308, b"", rng_h
         rng = self._range(r.headers.get("content-range", ""))
         if up is None or rng is None:
             return 404, {"error": {"code": 404, "message": "fake: phiên không có"}}
@@ -366,7 +378,8 @@ class FakePlatforms:
             return 308, b"", {"Range": f"bytes=0-{len(up['data']) - 1}"}
         vid = self._next_id("ytvid")
         up["video_id"] = vid
-        return 201, {"kind": "youtube#video", "id": vid, **(up["meta"] or {})}
+        up["video"] = {"kind": "youtube#video", "id": vid, **(up["meta"] or {})}
+        return 201, up["video"]
 
     # ---- TikTok
     def _tt_err(self, status: int, code: str, msg: str = ""):
@@ -404,7 +417,8 @@ class FakePlatforms:
         self.uploads[pid] = {"data": bytearray(), "size": size, "chunk": chunk, "count": count,
                              "post_info": post, "status_seq": list(self.tiktok_status_seq)}
         return 200, {"data": {"publish_id": pid,
-                              "upload_url": f"{self.base}/tiktok/upload-video/{pid}?upload_token=u"},
+                              "upload_url":
+                                  f"{self.base}/tiktok/upload-video/{pid}?upload_token=u"},
                      "error": {"code": "ok", "message": "", "log_id": "x"}}
 
     def _tt_put(self, r: Req):
@@ -422,7 +436,8 @@ class FakePlatforms:
             return 416, b""
         up["data"] += r.body
         done = len(up["data"]) == total
-        return (201 if done else 206), b"", {"Content-Range": f"bytes 0-{len(up['data']) - 1}/{total}"}
+        rng = f"bytes 0-{len(up['data']) - 1}/{total}"
+        return (201 if done else 206), b"", {"Content-Range": rng}
 
     def _tt_status(self, r: Req):
         if not self._authorized(r):
@@ -463,8 +478,18 @@ class FakePlatforms:
             if up is None or not up.get("complete"):
                 return self._graph_err("fake: chưa tải xong", 100)
             up["finish"] = f
+            up["status_seq"] = [dict(x) for x in self.fb_reel_status_seq]
             return 200, {"success": True}
         return self._graph_err("fake: upload_phase sai", 100)
+
+    def _fb_get(self, r: Req):
+        if not self._graph_authorized(r):
+            return self._graph_err()
+        up = self.uploads.get(r.match.group(1))
+        if up is None or "status_seq" not in up or r.query.get("fields") != "status":
+            return self._graph_err("fake: không có đối tượng", 100)
+        seq = up["status_seq"]
+        return 200, {"id": r.match.group(1), "status": seq.pop(0) if len(seq) > 1 else seq[0]}
 
     def _rupload(self, r: Req):
         kind, ver, vid = r.match.groups()

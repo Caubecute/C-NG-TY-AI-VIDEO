@@ -1,12 +1,17 @@
 """Phần dùng chung của các bộ tải lên: đọc tệp theo lát (không nạp cả tệp vào bộ nhớ),
 gửi thân dạng luồng, phân loại lỗi, chờ xử lý (poll) có hạn giờ.
 
-`open_file`, `sleep`, `monotonic` là thuộc tính mô-đun để test thay được."""
+Điểm cam kết: sau bước mà nền tảng có thể đã đăng bài (khúc cuối, finish, media_publish…),
+lỗi tạm thời không được để hàng chờ tải lại (sẽ đăng trùng) → `committed()` đổi thành lỗi
+vĩnh viễn mang RECOVER_MESSAGE để chủ dự án tự kiểm tra.
+
+`open_file`, `sleep`, `monotonic`, `video_duration` là thuộc tính mô-đun để test thay được."""
 from __future__ import annotations
 
 import json
 import re
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -16,6 +21,7 @@ CHUNK = 8 * 1024 * 1024  # 8 MiB — bội số của 256 KiB (YouTube), trong 5
 VIDEO_TYPE = "video/mp4"
 DEFAULT_POLL_TIMEOUT = 600.0  # 10 phút
 DEFAULT_POLL_INTERVAL = 5.0
+MIN_POLL_INTERVAL = 1.0  # test nhanh nhờ thay `sleep`, không nhờ hạ khoảng chờ
 _MAX_MSG = 300
 
 sleep = time.sleep
@@ -25,6 +31,35 @@ monotonic = time.monotonic
 def open_file(path: Path):
     """Mở tệp video để đọc nhị phân (test thay để theo dõi cỡ mỗi lần đọc)."""
     return open(path, "rb")
+
+
+def video_duration(path: Path) -> float | None:
+    """Thời lượng (giây) qua ffprobe; không đọc được → None (bỏ qua kiểm tra)."""
+    try:
+        from ...plugins.video.render import probe_duration  # nhập muộn
+        return float(probe_duration(Path(path)))
+    except Exception:  # noqa: BLE001 - thiếu ffprobe / tệp lạ: để nền tảng tự kiểm
+        return None
+
+
+def recover_error(detail: str, status: int | None = None) -> PlatformError:
+    from ..outbox import RECOVER_MESSAGE  # nhập muộn: outbox không phụ thuộc mô-đun này
+    return PlatformError(f"{RECOVER_MESSAGE} ({detail})"[:600], True, status)
+
+
+@contextmanager
+def committed():
+    """Bao bước sau điểm cam kết: lỗi tạm thời / lỗi bất ngờ → lỗi vĩnh viễn RECOVER.
+    Giữ nguyên lỗi vĩnh viễn (nền tảng đã từ chối rõ ràng) và lỗi hết hạn mức ngày
+    (nền tảng từ chối nên chưa đăng; hàng chờ hẹn lại sau nửa đêm)."""
+    try:
+        yield
+    except PlatformError as exc:
+        if exc.permanent or exc.retry_after is not None:
+            raise
+        raise recover_error(exc.message, exc.status) from None
+    except Exception as exc:  # noqa: BLE001
+        raise recover_error(f"{type(exc).__name__}: {exc}"[:300]) from None
 
 
 def file_size(path: Path) -> int:
@@ -139,22 +174,39 @@ def poll_limits(settings: dict) -> tuple[float, float]:
             return default
         return v if v >= 0 else default
     return (num("upload_poll_timeout_seconds", DEFAULT_POLL_TIMEOUT),
-            num("upload_poll_interval_seconds", DEFAULT_POLL_INTERVAL))
+            max(MIN_POLL_INTERVAL, num("upload_poll_interval_seconds", DEFAULT_POLL_INTERVAL)))
 
 
 def poll(check, settings: dict, what: str):
-    """Gọi `check()` tới khi nó trả khác None; quá hạn → lỗi tạm thời."""
+    """Gọi `check()` tới khi nó trả khác None. Lỗi tạm thời khi hỏi (mạng, 5xx, giới hạn tốc
+    độ, hạn mức) chỉ được ghi nhận rồi hỏi lại; lỗi vĩnh viễn đi ra ngay. Quá hạn → lỗi tạm thời
+    (kèm lỗi gần nhất nếu có)."""
     timeout, interval = poll_limits(settings)
     deadline = monotonic() + timeout
+    last: PlatformError | None = None
     while True:
-        out = check()
+        try:
+            out = check()
+        except PlatformError as exc:
+            if exc.permanent:
+                raise
+            last, out = exc, None
         if out is not None:
             return out
         if monotonic() >= deadline:
             mins = timeout / 60
             span = f"{mins:g} phút" if mins >= 1 else f"{timeout:g} giây"
-            raise PlatformError(f"{what} chưa xử lý xong video sau {span}", False, None)
+            extra = f" (lỗi gần nhất: {last.message})" if last else ""
+            raise PlatformError(f"{what} chưa xử lý xong video sau {span}{extra}", False, None)
         sleep(interval)
+
+
+def cut_utf8(text: str, limit: int) -> str:
+    """Cắt theo số byte UTF-8 (không cắt đôi ký tự)."""
+    b = (text or "").encode("utf-8")
+    if len(b) <= limit:
+        return text or ""
+    return b[:limit].decode("utf-8", "ignore")
 
 
 def hashtags(text: str) -> list[str]:

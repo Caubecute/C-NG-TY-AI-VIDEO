@@ -5,7 +5,8 @@
    `file_size`, thân là tệp (luồng).
 3. GET {api_base}/{id}?fields=status_code,status tới FINISHED (ERROR/EXPIRED → lỗi vĩnh viễn;
    quá hạn → lỗi tạm thời).
-4. POST {api_base}/{ig-user}/media_publish creation_id=<id> → mã bài.
+4. POST {api_base}/{ig-user}/media_publish creation_id=<id> → mã bài. Điểm cam kết: lỗi tạm
+   thời ở bước này → lỗi vĩnh viễn RECOVER (không tải lại kẻo đăng trùng).
 5. GET {api_base}/{bài}?fields=permalink → URL (lỗi ở bước này không làm hỏng kết quả: bài
    đã lên rồi, báo lỗi sẽ khiến đăng trùng).
 Token là token của tài khoản (oauth.access_token), đi trong header."""
@@ -50,11 +51,12 @@ def upload(post: Post, account: Account, token: str, file_path: Path,
         return None
 
     c.poll(check, settings, "Instagram")
-    pub = request_json("POST", f"{api}/{ig}/media_publish", headers=auth,
-                       form={"creation_id": cid})
-    mid = pub.get("id")
-    if not mid:
-        raise PlatformError("Instagram chưa xác nhận đăng Reels", False, None)
+    with c.committed():  # điểm cam kết: media_publish → Instagram có thể đã đăng
+        pub = request_json("POST", f"{api}/{ig}/media_publish", headers=auth,
+                           form={"creation_id": cid})
+        mid = pub.get("id")
+        if not mid:
+            raise PlatformError("Instagram chưa xác nhận đăng Reels", False, None)
     mid = str(mid)
     try:
         url = request_json("GET", f"{api}/{mid}", headers=auth,

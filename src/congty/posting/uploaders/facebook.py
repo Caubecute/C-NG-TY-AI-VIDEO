@@ -6,6 +6,9 @@ Reels (Reels Publishing API):
    `offset: 0`, `file_size`, thân là tệp (gửi dạng luồng) → {"success": true}.
 3. POST {api_base}/{page}/video_reels upload_phase=finish, video_id, video_state=PUBLISHED,
    description → {"success": true}.
+4. GET {api_base}/{video_id}?fields=status tới khi đăng xong (lỗi xử lý → lỗi vĩnh viễn).
+Điểm cam kết là finish (cả Reels lẫn video Trang): lỗi tạm thời từ đó (finish, hỏi trạng thái,
+quá hạn chờ) → lỗi vĩnh viễn RECOVER, không tải lại kẻo đăng trùng.
 Video Trang (phần dài hơn fb_reels_max_seconds), tải lên theo khúc (Graph `/{page}/videos`):
 start (file_size) → transfer (multipart: upload_session_id, start_offset, video_file_chunk —
 Graph chọn khúc qua start_offset/end_offset) → finish (title, description).
@@ -38,19 +41,59 @@ def rupload(kind: str, platform: str, object_id: str, token: str, file_path: Pat
     return data
 
 
-def _reel(post: Post, account: Account, token: str, file_path: Path, size: int) -> UploadResult:
-    url = f"{PLATFORMS['facebook']['api_base']}/{account.remote_id}/video_reels"
+_DONE = ("ready", "published", "complete")
+_BAD = ("error", "upload_failed", "expired")
+
+
+def _reel_state(st: dict) -> tuple[str, str] | None:
+    """("ok", "") khi Reels đã đăng; ("error", lý do) khi Facebook báo hỏng; None: chưa xong."""
+    if not isinstance(st, dict):
+        return None
+    phases = {k: st.get(k) if isinstance(st.get(k), dict) else {}
+              for k in ("uploading_phase", "processing_phase", "publishing_phase")}
+    for name, ph in phases.items():
+        if ph.get("status") == "error" or ph.get("publish_status") == "error":
+            err = ph.get("error") or ph.get("errors")
+            if isinstance(err, list):
+                err = err[0] if err else None
+            why = err.get("message") if isinstance(err, dict) else None
+            return "error", str(why or name)
+    if st.get("video_status") in _BAD:
+        return "error", str(st.get("video_status"))
+    pub = phases["publishing_phase"]
+    if pub.get("publish_status") == "published" or pub.get("status") == "complete":
+        return "ok", ""
+    if st.get("video_status") in _DONE and not pub:
+        return "ok", ""
+    return None
+
+
+def _reel(post: Post, account: Account, token: str, file_path: Path, size: int,
+          settings: dict) -> UploadResult:
+    api = PLATFORMS["facebook"]["api_base"]
+    url = f"{api}/{account.remote_id}/video_reels"
     start = request_json("POST", url, headers=c.bearer(token), form={"upload_phase": "start"})
     vid = start.get("video_id")
     if not vid:
         raise PlatformError("Facebook không trả mã video Reels", False, None)
-    rupload("video-upload", "facebook", str(vid), token, file_path, size)
-    done = request_json("POST", url, headers=c.bearer(token), form={
-        "upload_phase": "finish", "video_id": str(vid), "video_state": "PUBLISHED",
-        "description": (post.caption or "")[:DESC_MAX]})
-    if done.get("success") is not True:
-        raise PlatformError("Facebook chưa xác nhận đăng Reels", False, None)
-    return UploadResult(str(vid), f"https://www.facebook.com/reel/{vid}")
+    vid = str(vid)
+    rupload("video-upload", "facebook", vid, token, file_path, size)
+    with c.committed():  # điểm cam kết: finish → Facebook có thể đã đăng
+        done = request_json("POST", url, headers=c.bearer(token), form={
+            "upload_phase": "finish", "video_id": vid, "video_state": "PUBLISHED",
+            "description": (post.caption or "")[:DESC_MAX]})
+        if done.get("success") is not True:
+            raise PlatformError("Facebook chưa xác nhận đăng Reels", False, None)
+
+        def check():
+            d = request_json("GET", f"{api}/{vid}", headers=c.bearer(token),
+                             params={"fields": "status"})
+            return _reel_state(d.get("status"))
+
+        state, why = c.poll(check, settings, "Facebook")
+    if state == "error":
+        raise PlatformError(f"Facebook không xử lý được Reels: {why}"[:300], True, None)
+    return UploadResult(vid, f"https://www.facebook.com/reel/{vid}")
 
 
 def _multipart(fields: dict, chunk, length: int) -> tuple[object, int, str]:
@@ -99,11 +142,12 @@ def _page_video(post: Post, account: Account, token: str, file_path: Path,
             if stalls > _MAX_STALLS:
                 raise PlatformError("Facebook không nhận thêm dữ liệu video", False, None)
             start = new_start
-    done = request_json("POST", url, headers=c.bearer(token), form={
-        "upload_phase": "finish", "upload_session_id": session,
-        "title": (post.title or "")[:255], "description": (post.caption or "")[:DESC_MAX]})
-    if done.get("success") is not True:
-        raise PlatformError("Facebook chưa xác nhận đăng video", False, None)
+    with c.committed():  # điểm cam kết: finish → Facebook có thể đã đăng
+        done = request_json("POST", url, headers=c.bearer(token), form={
+            "upload_phase": "finish", "upload_session_id": session,
+            "title": (post.title or "")[:255], "description": (post.caption or "")[:DESC_MAX]})
+        if done.get("success") is not True:
+            raise PlatformError("Facebook chưa xác nhận đăng video", False, None)
     return UploadResult(str(vid), f"https://www.facebook.com/{page}/videos/{vid}/")
 
 
@@ -112,4 +156,4 @@ def upload(post: Post, account: Account, token: str, file_path: Path,
     size = c.file_size(file_path)
     if post.kind == "page_video":
         return _page_video(post, account, token, file_path, size)
-    return _reel(post, account, token, file_path, size)
+    return _reel(post, account, token, file_path, size, settings)

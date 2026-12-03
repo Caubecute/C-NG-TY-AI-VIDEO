@@ -5,8 +5,10 @@
    chunk_size, total_chunk_count) → publish_id, upload_url.
 3. PUT từng khúc tới upload_url (Content-Type, Content-Range) → 206 … 201. upload_url tự mang
    quyền: không gửi token kèm.
-4. POST {api_base}/post/publish/status/fetch/ tới PUBLISH_COMPLETE (FAILED → lỗi; quá hạn →
-   lỗi tạm thời).
+4. POST {api_base}/post/publish/status/fetch/ tới PUBLISH_COMPLETE (FAILED → lỗi).
+Điểm cam kết là khúc cuối: lỗi tạm thời từ đó (khúc cuối, hỏi trạng thái, quá hạn chờ) → lỗi
+vĩnh viễn RECOVER, không tải lại kẻo đăng trùng. Video dài hơn max_video_post_duration_sec
+(creator_info) → lỗi vĩnh viễn trước khi tải.
 Quy tắc khúc (media transfer guide): mỗi khúc 5–64 MB; total_chunk_count = video_size //
 chunk_size (khúc cuối gộp phần dư, tối đa 128 MB); tệp nhỏ hơn một khúc gửi một lần với
 chunk_size = video_size; 1–1000 khúc. Riêng tư (`SELF_ONLY`) trừ khi bật "đã kiểm duyệt" và
@@ -16,7 +18,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from ..accounts import Account
-from ..http import PlatformError, put_bytes, request_json
+from ..http import PlatformError, classify_error, daily_cap_error, put_bytes, request_json
 from ..outbox import Post, UploadResult
 from ..platforms import PLATFORMS
 from . import _common as c
@@ -24,9 +26,6 @@ from . import _common as c
 MAX_CHUNKS = 1000
 MAX_CHUNK = 64 * 1000 * 1000
 TITLE_MAX = 2200
-# mã lỗi trong thân (HTTP 200) nên thử lại sau thay vì dừng hẳn
-_TEMP_CODES = {"rate_limit_exceeded", "spam_risk_too_many_posts", "reached_active_user_cap",
-               "internal_error"}
 _TEMP_FAIL = {"internal"}  # fail_reason "internal": TikTok ghi là có thể thử lại
 
 
@@ -38,9 +37,12 @@ def _call(path: str, token: str, body: dict) -> dict:
     out = request_json("POST", _api(path), headers=c.bearer(token), json_body=body)
     err = out.get("error") if isinstance(out.get("error"), dict) else {}
     code = str(err.get("code") or "ok")
-    if code != "ok":
-        msg = str(err.get("message") or code).strip()[:300]
-        raise PlatformError(f"{msg} ({code})", code not in _TEMP_CODES, None)
+    if code != "ok":  # lỗi trong thân HTTP 200
+        msg = f"{str(err.get('message') or code).strip()[:300]} ({code})"
+        kind = classify_error(out)
+        if kind == "daily":
+            raise daily_cap_error(msg, None)
+        raise PlatformError(msg, kind != "transient", None)
     data = out.get("data")
     return data if isinstance(data, dict) else {}
 
@@ -85,18 +87,38 @@ def _put_chunks(url: str, file_path: Path, size: int, chunk: int, count: int) ->
     with c.open_file(file_path) as f:
         for i in range(count):
             start = i * chunk
-            n = size - start if i == count - 1 else chunk
-            status, _h, raw = put_bytes(url, c.FileSlice(f, start, n), {
-                "Content-Type": c.VIDEO_TYPE, "Content-Length": str(n),
-                "Content-Range": f"bytes {start}-{start + n - 1}/{size}"})
-            if status not in (200, 201, 206):
-                raise c.error_from(status, raw)
+            last = i == count - 1
+            n = size - start if last else chunk
+
+            def put(start=start, n=n):
+                status, _h, raw = put_bytes(url, c.FileSlice(f, start, n), {
+                    "Content-Type": c.VIDEO_TYPE, "Content-Length": str(n),
+                    "Content-Range": f"bytes {start}-{start + n - 1}/{size}"})
+                if status not in (200, 201, 206):
+                    raise c.error_from(status, raw)
+            if last:  # điểm cam kết: nhận đủ khúc cuối là TikTok bắt đầu đăng
+                with c.committed():
+                    put()
+            else:
+                put()
+
+
+def _check_duration(file_path: Path, info: dict) -> None:
+    try:
+        limit = float(info.get("max_video_post_duration_sec") or 0)
+    except (TypeError, ValueError):
+        return
+    dur = c.video_duration(file_path) if limit > 0 else None
+    if dur is not None and dur > limit:
+        raise PlatformError(f"Video dài {dur:.0f} giây, quá giới hạn TikTok của tài khoản này "
+                            f"({limit:.0f} giây) — không đăng được lên TikTok.", True, None)
 
 
 def upload(post: Post, account: Account, token: str, file_path: Path,
            settings: dict) -> UploadResult:
     size = c.file_size(file_path)
     info = _call("creator_info/query/", token, {})
+    _check_duration(file_path, info)
     chunk, count = chunk_plan(size)
     init = _call("video/init/", token, {
         "post_info": {
@@ -119,15 +141,16 @@ def upload(post: Post, account: Account, token: str, file_path: Path,
     def check():
         data = _call("status/fetch/", token, {"publish_id": publish_id})
         st = data.get("status")
-        if st in ("PUBLISH_COMPLETE", "SEND_TO_USER_INBOX"):
+        if st in ("PUBLISH_COMPLETE", "SEND_TO_USER_INBOX", "FAILED"):
             return data
-        if st == "FAILED":
-            reason = str(data.get("fail_reason") or "không rõ lý do")[:200]
-            raise PlatformError(f"TikTok không đăng được video: {reason}",
-                                reason not in _TEMP_FAIL, None)
         return None
 
-    done = c.poll(check, settings, "TikTok")
+    with c.committed():  # đang đăng: quá hạn / lỗi khi hỏi → không tải lại
+        done = c.poll(check, settings, "TikTok")
+    if done.get("status") == "FAILED":  # TikTok báo rõ là không đăng → thử lại được
+        reason = str(done.get("fail_reason") or "không rõ lý do")[:200]
+        raise PlatformError(f"TikTok không đăng được video: {reason}",
+                            reason not in _TEMP_FAIL, None)
     ids = done.get("publicaly_available_post_id") or []  # (sic) tên trường của TikTok
     username = info.get("creator_username")
     if ids:
