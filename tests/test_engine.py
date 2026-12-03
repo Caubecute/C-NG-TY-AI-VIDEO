@@ -482,3 +482,46 @@ def test_same_stall_text_after_progress_toasts_again(env):
     assert env.store.get_project(pid).status == "waiting_quota"
     msg = "Hết hạn mức: trưởng nhóm đang chờ, mở lại lúc 12:00"
     assert env.toasts == [msg, msg]
+
+
+def test_approve_missing_parts_escalation_is_refused(env):
+    env.runner.outputs["tao_noi_dung"] = ["Không có phần nào cả.", "Vẫn không có phần nào."]
+    pid = env.engine.start("Truyện ma", "auto")
+    assert env.engine.advance(pid) == "awaiting_approval"
+    with pytest.raises(ValueError) as exc:
+        env.engine.approve(pid)
+    assert str(exc.value) == ("kich_ban.md thiếu các phần ## Phần N — sửa tay rồi duyệt, "
+                              "hoặc dùng --gop-y")
+    assert env.store.get_project(pid).status == "awaiting_approval"
+    assert env.store.step_status(pid, "tao_noi_dung") == "awaiting_approval"
+    # sửa tay rồi duyệt được
+    (folder(env, pid) / "kich_ban.md").write_text(SCRIPT, encoding="utf-8")
+    env.engine.approve(pid)
+    assert env.engine.advance(pid) == "done"
+
+
+def test_owner_feedback_resets_return_count(env):
+    accept = {"verdict": "accept", "feedback": "tốt", "next_instructions": "",
+              "chosen_index": None, "title": "Ngôi nhà số 13"}
+    env.runner.verdicts["content"] = [ret("dở 1"), accept, ret("dở 2")]
+    e = env.engine
+    pid = e.start("Truyện ma", "step")
+    assert e.advance(pid) == "awaiting_approval"
+    e.approve(pid, choice=1)
+    assert e.advance(pid) == "awaiting_approval"
+    assert env.store.step_status(pid, "content") == "awaiting_approval"
+    e.approve(pid, feedback="Cho kết bất ngờ hơn")
+    assert e.advance(pid) == "awaiting_approval"
+    assert env.store.step_status(pid, "content") == "awaiting_approval"
+    assert len(env.runner.dept_prompts("content")) == 4
+    assert not any("chưa đạt" in t for t in env.toasts)
+
+
+def test_approve_choice_with_feedback_rejected(env):
+    e = env.engine
+    pid = e.start("Truyện ma", "step")
+    assert e.advance(pid) == "awaiting_approval"
+    with pytest.raises(ValueError) as exc:
+        e.approve(pid, choice=2, feedback="thêm biển")
+    assert "--chon" in str(exc.value) and "--gop-y" in str(exc.value)
+    assert env.store.get_project(pid).status == "awaiting_approval"

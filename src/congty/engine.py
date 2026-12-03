@@ -21,6 +21,8 @@ from .util import slugify
 MODES = ("step", "final", "auto")
 MAX_REPLACEMENTS = 2
 DONE_AI = ("accepted", "approved")
+MISSING_PARTS_APPROVE = ("kich_ban.md thiếu các phần ## Phần N — sửa tay rồi duyệt, "
+                         "hoặc dùng --gop-y")
 
 
 class _Stop(Exception):
@@ -72,6 +74,9 @@ class Engine:
         p = self.store.get_project(pid)
         if p.status != "awaiting_approval":
             raise ValueError(f"Dự án #{pid} không chờ duyệt (trạng thái: {p.status})")
+        if choice is not None and feedback:
+            raise ValueError("Không dùng --chon cùng --gop-y: hoặc chọn ý tưởng, "
+                             "hoặc góp ý để làm lại.")
         folder = Path(p.folder)
         ctx = load_context(folder)
         step, kind = self._pending(pid, ctx)
@@ -79,6 +84,7 @@ class Engine:
             if step.type != "ai":
                 raise ValueError(f"Bước {step.id} không nhận phản hồi; hãy duyệt hoặc hủy")
             ctx["history"].setdefault(step.id, []).append(feedback)
+            ctx["returns"][step.id] = 0  # góp ý của chủ dự án: đếm lại số lần trả về
             self.store.record_step(pid, step.id, "returned", self._attempt(ctx, step), None,
                                    None, feedback)
             self._log(pid, "approval", f"Chủ dự án yêu cầu sửa {step.id}: {feedback}")
@@ -93,10 +99,12 @@ class Engine:
                 ctx["chosen_index"] = choice
             if kind == "escalation" and dept is not None:
                 problem = self._after_accept(pid, dept, ctx, None)
+                if problem == MISSING_PARTS:
+                    raise ValueError(MISSING_PARTS_APPROVE)
+                if problem:
+                    raise ValueError(f"Không duyệt được bước {step.id}: {problem}")
                 p = self.store.get_project(pid)
                 folder = Path(p.folder)
-                if problem:
-                    self._log(pid, "approval", f"Cảnh báo khi duyệt {step.id}: {problem}")
             self.store.record_step(pid, step.id, "approved", self._attempt(ctx, step), None,
                                    None, None)
             self._log(pid, "approval", f"Chủ dự án duyệt bước {step.id}")
