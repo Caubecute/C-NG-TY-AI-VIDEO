@@ -122,6 +122,15 @@ class Engine:
             save_context(Path(p.folder), ctx)
         self._log(pid, "approval", f"Chủ dự án hủy dự án #{pid}")
 
+    def retry(self, pid: int) -> None:
+        """Cho dự án đang lỗi chạy lại (từ bước chưa xong). Người gọi tự `advance` sau đó."""
+        p = self.store.get_project(pid)
+        if p.status != "error":
+            raise ValueError(f"Dự án #{pid} không bị lỗi (trạng thái: {p.status}); "
+                             "chỉ thử lại được dự án lỗi")
+        self.store.set_project(pid, status="running", error=None)
+        self._log(pid, "engine", f"Thử lại dự án #{pid} (lỗi trước: {p.error})")
+
     def resume_all(self) -> None:
         for p in self.store.list_projects():
             if p.company_id == self.company.id and p.status in ("running", "waiting_quota"):

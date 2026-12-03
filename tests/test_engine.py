@@ -557,3 +557,28 @@ def test_approve_choice_with_feedback_rejected(env):
         e.approve(pid, choice=2, feedback="thêm biển")
     assert "--chon" in str(exc.value) and "--gop-y" in str(exc.value)
     assert env.store.get_project(pid).status == "awaiting_approval"
+
+
+def test_retry_resumes_error_project_skipping_accepted(env):
+    bad = RunResult(False, "", None, "exit 1: hỏng", 0.1)
+    env.runner.overrides[("chatgpt1", "content")] = [bad]
+    env.runner.overrides[("gemini1", "content")] = [bad]
+    pid = env.engine.start("Truyện ma", "auto")
+    assert env.engine.advance(pid) == "error"
+    with pytest.raises(ValueError):
+        env.engine.approve(pid)
+    env.engine.retry(pid)
+    p = env.store.get_project(pid)
+    assert p.status == "running" and p.error is None
+    assert any("Thử lại" in ev.message for ev in env.store.events(50))
+    assert env.engine.advance(pid) == "done"
+    assert len(env.runner.dept_prompts("y_tuong")) == 1  # bước đã xong không chạy lại
+    assert len(env.runner.dept_prompts("content")) == 3
+
+
+def test_retry_only_from_error(env):
+    pid = env.engine.start("Truyện ma", "step")
+    env.engine.advance(pid)
+    with pytest.raises(ValueError) as exc:
+        env.engine.retry(pid)
+    assert "lỗi" in str(exc.value)

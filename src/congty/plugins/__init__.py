@@ -59,5 +59,17 @@ def load_builtin_plugins() -> None:
             register(plugin)
 
 
+def check_environment(company: Company) -> list[str]:
+    """Gọi `check(company)` của các plugin dùng trong quy trình (nếu có). Rỗng nghĩa là sẵn sàng."""
+    problems: list[str] = []
+    for step in company.pipeline:
+        if step.type != "tool" or not step.plugin:
+            continue
+        check = getattr(get_plugin(step.plugin), "check", None)
+        if check is not None:
+            problems.extend(check(company))
+    return problems
+
+
 def clear_registry() -> None:
     _REGISTRY.clear()

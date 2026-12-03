@@ -9,6 +9,7 @@ from pathlib import Path
 from congty.plugins import ToolContext, ToolResult
 from congty.plugins.video.check import check_outputs
 from congty.plugins.video.director import Direction, parse_direction
+from congty.plugins.video import preflight
 from congty.plugins.video.gameplay import pick_clip
 from congty.plugins.video.render import render
 from congty.plugins.video.subtitles import chunk_words, write_ass
@@ -34,6 +35,10 @@ class VideoPlugin:
 
     def __init__(self, rng: random.Random | None = None) -> None:
         self._rng = rng
+
+    def check(self, company) -> list[str]:
+        """Kiểm tra môi trường trước khi nhận việc (danh sách lỗi kèm cách sửa)."""
+        return preflight.check_environment(company)
 
     def run(self, ctx: ToolContext) -> ToolResult:
         try:
