@@ -69,3 +69,16 @@ def test_render_failure_raises(tmp_path):
     clip.write_bytes(b"garbage")
     with pytest.raises(Exception):
         render(clip, random.Random(0), audio, ass, "short", tmp_path / "o.mp4")
+
+
+def test_missing_ffmpeg_gives_install_hint(monkeypatch):
+    from congty.plugins.video import render as rmod
+
+    def nofile(*a, **k):
+        raise FileNotFoundError("ffprobe")
+
+    monkeypatch.setattr(rmod.subprocess, "run", nofile)
+    with pytest.raises(RuntimeError) as exc:
+        probe_duration(Path("a.mp3"))
+    assert "winget install Gyan.FFmpeg" in str(exc.value)
+    assert "ffprobe" in str(exc.value)

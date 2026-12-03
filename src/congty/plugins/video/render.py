@@ -10,11 +10,17 @@ from typing import Literal
 _FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
 
 
+FFMPEG_HINT = "chạy `winget install Gyan.FFmpeg` rồi mở lại cửa sổ dòng lệnh"
+
+
 def _run(cmd: list[str], timeout: int) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
-        timeout=timeout, creationflags=_FLAGS,
-    )
+    try:
+        return subprocess.run(
+            cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=timeout, creationflags=_FLAGS,
+        )
+    except FileNotFoundError:
+        raise RuntimeError(f"Chưa có {cmd[0]}: {FFMPEG_HINT}") from None
 
 
 def probe_duration(path: Path) -> float:
