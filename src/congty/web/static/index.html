@@ -38,7 +38,7 @@
   </div>
   <nav class="trang-nav" aria-label="Các trang">
     <a href="#tong-quan" data-trang="tong-quan">Tổng quan</a>
-    <a href="#dang-bai" data-trang="dang-bai">Đăng bài</a>
+    <a href="#dang-bai" data-trang="dang-bai">Đăng bài<span id="dem-bai-loi" class="dem-loi" hidden></span></a>
     <a href="#tai-khoan" data-trang="tai-khoan">Tài khoản</a>
     <a href="#cai-dat" data-trang="cai-dat">Cài đặt</a>
   </nav>
@@ -86,22 +86,22 @@
 
   <div id="trang-dang-bai" class="trang" hidden>
     <section class="khung">
-      <div class="khung-dau"><h2>ĐĂNG BÀI</h2></div>
-      <div class="trang-trong">
-        <div class="trang-trong-chu">Sẽ có ở bước sau</div>
-        <div class="nhat">Lịch đăng video lên YouTube, TikTok, Facebook và Instagram sẽ hiện ở đây.</div>
+      <div class="khung-dau">
+        <h2>ĐĂNG BÀI</h2>
+        <div id="loc-bai" class="loc" role="group" aria-label="Lọc theo trạng thái">
+          <button type="button" class="loc-nut" data-status="cho" aria-pressed="true">Chờ</button>
+          <button type="button" class="loc-nut" data-status="dang_tai" aria-pressed="false">Đang tải</button>
+          <button type="button" class="loc-nut" data-status="da_dang" aria-pressed="false">Đã đăng</button>
+          <button type="button" class="loc-nut" data-status="loi" aria-pressed="false">Lỗi<span id="loc-loi-dem" class="dem-loi" hidden></span></button>
+        </div>
       </div>
+      <div id="bai-ds" class="bai-ds"><div class="trong-rong">Đang tải…</div></div>
     </section>
   </div>
 
   <div id="trang-tai-khoan" class="trang" hidden>
-    <section class="khung">
-      <div class="khung-dau"><h2>TÀI KHOẢN</h2></div>
-      <div class="trang-trong">
-        <div class="trang-trong-chu">Sẽ có ở bước sau</div>
-        <div class="nhat">Các tài khoản mạng xã hội đã kết nối sẽ hiện ở đây.</div>
-      </div>
-    </section>
+    <div class="tk-gioi-thieu nhat">Mỗi nền tảng cần một <b>ứng dụng</b> của chính bạn (tạo trên trang nhà phát triển của nền tảng). Nhập mã ứng dụng, dán <b>địa chỉ chuyển hướng</b> vào trang đó, rồi bấm <b>Thêm tài khoản</b>.</div>
+    <div id="tk-ds" class="tk-ds"><div class="khung trong-rong">Đang tải…</div></div>
   </div>
 
   <div id="trang-cai-dat" class="trang" hidden>

@@ -1,4 +1,4 @@
-/* Bảng điều khiển Công ty AI. Mọi chữ động đặt bằng textContent / createElement (không innerHTML). */
+/* Bảng điều khiển Công ty AI. Mọi chữ động đặt bằng textContent / createElement (không chèn HTML thô). */
 "use strict";
 
 const POLL_MS = 2000;
@@ -8,6 +8,24 @@ const SVG_NS = "http://www.w3.org/2000/svg";
 const BADGE = { claude: "C", codex: "G", chatgpt: "G", gemini: "Ge" };
 const LABEL_MAX = 34;
 const PAGES = ["tong-quan", "dang-bai", "tai-khoan", "cai-dat"];
+const PLATFORM_VI = { youtube: "YouTube", tiktok: "TikTok", facebook: "Facebook", instagram: "Instagram" };
+const POST_STATUS_VI = { cho: "Chờ đăng", dang_tai: "Đang tải lên", da_dang: "Đã đăng", loi: "Lỗi" };
+const KIND_VI = { video: "Video dài", short: "Shorts", reel: "Reels", page_video: "Video trên Trang" };
+const EMPTY_POSTS = {
+  cho: "Không có bài nào đang chờ đăng.", dang_tai: "Không có bài nào đang tải lên.",
+  da_dang: "Chưa có bài nào đã đăng.", loi: "Không có bài lỗi.",
+};
+/* Mỗi thẻ là một ứng dụng; Facebook và Instagram dùng chung ứng dụng Meta. */
+const APP_GROUPS = [
+  { app: "youtube", title: "YouTube", platforms: ["youtube"], review: "youtube",
+    idHint: "…apps.googleusercontent.com", where: "Google Cloud Console" },
+  { app: "tiktok", title: "TikTok", platforms: ["tiktok"], review: "tiktok",
+    idHint: "Client key trên TikTok for Developers", where: "TikTok for Developers" },
+  { app: "meta", title: "Ứng dụng Meta", sub: "Facebook · Instagram", platforms: ["facebook", "instagram"],
+    review: null, idHint: "App ID trên Meta for Developers", where: "Meta for Developers" },
+];
+const APP_OF = { youtube: "youtube", tiktok: "tiktok", facebook: "meta", instagram: "meta" };
+const ADD_LABEL = { facebook: "Thêm Trang Facebook", instagram: "Thêm tài khoản Instagram" };
 
 const state = {
   snap: null,          // ảnh chụp gần nhất từ /api/trang-thai
@@ -20,6 +38,8 @@ const state = {
   labels: new Map(),    // khóa -> {g, tip, rect, text, sig}
   armed: new Map(),     // khóa nút Bỏ -> lúc hết chờ (ms)
   detailSeq: 0,         // chỉ nhận câu trả lời chi tiết mới nhất
+  acc: { data: null, cards: new Map(), rows: new Map(), gen: 0, loading: false, again: false },
+  posts: { filter: "cho", rows: new Map(), seq: 0, loaded: false },
   timer: null,
   polling: false,
   pollAgain: false,
@@ -73,7 +93,7 @@ function button(text, cls, onClick) {
 /** Nút nguy hiểm không dùng hộp thoại trình duyệt: bấm lần đầu chỉ đổi chữ thành
  *  "Bấm lần nữa để bỏ"; bấm lần hai trong 3 giây mới làm; quá 3 giây thì trở lại như cũ.
  *  Trạng thái chờ nhớ theo `key`, nên thẻ/dòng có dựng lại giữa hai lần bấm vẫn giữ. */
-function confirmButton(text, cls, key, onConfirm) {
+function confirmButton(text, cls, key, onConfirm, armedText) {
   let timer = null;
   let until = 0;
   const b = button(text, cls, () => {
@@ -87,7 +107,7 @@ function confirmButton(text, cls, key, onConfirm) {
   function arm(at) {
     until = at;
     state.armed.set(key, at);
-    b.textContent = "Bấm lần nữa để bỏ";
+    b.textContent = armedText || "Bấm lần nữa để bỏ";
     b.classList.add("dang-hoi");
     timer = setTimeout(disarm, Math.max(0, at - Date.now()));
   }
@@ -141,7 +161,11 @@ async function getJson(path) {
   const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);
   try {
     const r = await fetch(path, { cache: "no-store", signal: ctrl.signal });
-    if (!r.ok) throw new Error("HTTP " + r.status);
+    if (!r.ok) {
+      let msg = "Lỗi máy chủ (" + r.status + ")";
+      try { const d = await r.json(); if (d && d.loi) msg = d.loi; } catch (e) { /* giữ msg */ }
+      throw new Error(msg);
+    }
     return await r.json();
   } finally {
     clearTimeout(timer);
@@ -197,6 +221,7 @@ async function poll() {
     }
     if (data) {
       try { render(data); } catch (e) { console.error("Lỗi vẽ bảng điều khiển:", e); }
+      refreshPage();
     }
   } finally {
     state.polling = false;
@@ -239,6 +264,14 @@ function route() {
     else a.removeAttribute("aria-current");
   }
   if (cur === "tong-quan") scheduleEdges();
+  if (state.snap) refreshPage();
+}
+
+/** Trang Tài khoản / Đăng bài tải dữ liệu riêng, chỉ khi đang mở. */
+function refreshPage() {
+  const cur = currentPage();
+  if (cur === "tai-khoan") loadAccounts();
+  else if (cur === "dang-bai") loadPosts();
 }
 
 /** Băng đỏ "mất kết nối" dính ngay dưới thanh trên, dù thanh trên cao bao nhiêu. */
@@ -259,6 +292,13 @@ function renderTopBar(snap) {
   setText($("dem-dang-lam"), snap.counts.dang_lam);
   setText($("dem-ranh"), snap.counts.ranh);
   setText($("dem-het"), snap.counts.het_han_muc);
+  const loi = Number(snap.posts_loi) || 0;
+  for (const id of ["dem-bai-loi", "loc-loi-dem"]) {
+    const b = $(id);
+    setText(b, loi);
+    setAttr(b, "title", loi + " bài đăng lỗi");
+    setHidden(b, loi === 0);
+  }
 
   renderModeAndSchedule(snap.settings, null);
 }
@@ -779,6 +819,494 @@ function renderLog(events) {
   }));
 }
 
+/* ================================================================ tiện ích đăng bài */
+function pad2(n) { return String(n).padStart(2, "0"); }
+
+/** Giờ địa phương "HH:MM dd/MM" từ giây epoch. */
+function fmtTime(ts) {
+  const d = new Date(Number(ts) * 1000);
+  return pad2(d.getHours()) + ":" + pad2(d.getMinutes()) + " " + pad2(d.getDate()) + "/" + pad2(d.getMonth() + 1);
+}
+
+/** Giờ của máy chủ (lần làm mới gần nhất) để "còn X giờ" khớp với lịch đăng thật. */
+function serverNow() {
+  return state.snap && Number.isFinite(state.snap.now) ? state.snap.now : Date.now() / 1000;
+}
+
+function untilText(secs) {
+  if (secs < 3600) return "còn " + Math.max(1, Math.round(secs / 60)) + " phút";
+  if (secs < 48 * 3600) return "còn " + Math.round(secs / 3600) + " giờ";
+  return "còn " + Math.round(secs / 86400) + " ngày";
+}
+
+/** Gợi ý thời gian cho bài đăng: còn bao lâu, quá hạn, hay hẹn thử lại. */
+function timeHint(x, now) {
+  if (x.status !== "cho") return "";
+  if (x.next_try_at && x.next_try_at > now) return "thử lại lúc " + fmtTime(x.next_try_at).slice(0, 5);
+  const left = x.scheduled_at - now;
+  if (left > 0) return untilText(left);
+  return left > -600 ? "đến giờ đăng" : "quá hạn";
+}
+
+function platformBadge(p) {
+  return el("span", "nen-tang-nhan nt-" + p, PLATFORM_VI[p] || p);
+}
+
+function baseName(rel) {
+  const s = String(rel || "");
+  return s.slice(s.lastIndexOf("/") + 1);
+}
+
+/** Trạng thái tài khoản cho người đọc: bad = phải đăng nhập lại mới đăng được. */
+function accountStatus(a) {
+  const days = a.expires_in_days;
+  const has = days !== null && days !== undefined;
+  if (a.status === "can_dang_nhap_lai" || (has && days < 0)) {
+    return { text: "Cần đăng nhập lại", cls: "do", relogin: true, bad: true };
+  }
+  if (has && days <= 7) {
+    return { text: days === 0 ? "Hết hạn trong hôm nay" : "Còn " + days + " ngày", cls: "cam", relogin: true, bad: false };
+  }
+  if (has) return { text: "Đang hoạt động · còn " + days + " ngày", cls: "xanh", relogin: false, bad: false };
+  return { text: "Đang hoạt động", cls: "xanh", relogin: false, bad: false };
+}
+
+/** Chép chữ; trình duyệt không cho thì chọn sẵn để chủ công ty bấm Ctrl+C. */
+async function copyText(text, node) {
+  try {
+    if (!navigator.clipboard || !window.isSecureContext) throw new Error("không có clipboard");
+    await navigator.clipboard.writeText(text);
+    toast("Đã chép");
+  } catch (e) {
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+    let ok = false;
+    try { ok = document.execCommand("copy"); } catch (e2) { ok = false; }
+    toast(ok ? "Đã chép" : "Đã chọn sẵn — bấm Ctrl+C để chép");
+  }
+}
+
+/* ================================================================ trang tài khoản */
+async function loadAccounts() {
+  const a = state.acc;
+  if (a.loading) { a.again = true; return; }
+  a.loading = true;
+  const gen = a.gen;
+  try {
+    const d = await getJson("/api/tai-khoan");
+    if (gen === a.gen) renderAccounts(d); // vừa có thay đổi: chờ câu trả lời mới hơn
+  } catch (e) {
+    if (!a.data) {
+      $("tk-ds").replaceChildren(el("div", "khung trong-rong",
+        "Chưa tải được danh sách tài khoản: " + e.message));
+    }
+  } finally {
+    a.loading = false;
+    if (a.again) { a.again = false; loadAccounts(); }
+  }
+}
+
+function field(label, input) {
+  const f = el("label", "truong");
+  f.append(el("span", null, label), input);
+  return f;
+}
+
+function makeAppCard(g) {
+  const v = { g: g, uris: new Map(), empty: el("div", "trong-rong", "Chưa có tài khoản nào.") };
+  v.root = el("section", "khung nen-tang");
+  v.root.dataset.nenTang = g.app;
+
+  const head = el("div", "khung-dau");
+  const title = el("div", "nt-tieu-de");
+  title.append(el("h2", null, g.title.toUpperCase()));
+  if (g.sub) title.append(el("span", "nhat", g.sub));
+  v.appState = el("span", "ung-dung-tt");
+  head.append(title, v.appState);
+
+  /* cột trái: ứng dụng + địa chỉ chuyển hướng */
+  const left = el("div", "nt-cot");
+  left.append(el("h3", null, "1. Ứng dụng của bạn"),
+    el("div", "nt-ghi", "Tạo ứng dụng trên " + g.where + ", rồi dán mã vào đây. Khóa bí mật không bao giờ hiện lại sau khi lưu."));
+  v.form = el("form", "ung-dung-form");
+  v.form.autocomplete = "off";
+  v.idInput = el("input", "o-ma");
+  v.idInput.type = "text";
+  v.idInput.autocomplete = "off";
+  v.idInput.spellcheck = false;
+  v.secretInput = el("input", "o-bi-mat");
+  v.secretInput.type = "password";
+  v.secretInput.autocomplete = "off";
+  v.secretInput.placeholder = "Dán khóa bí mật";
+  const save = el("button", "nut chinh", "Lưu");
+  save.type = "submit";
+  v.form.append(field("Client ID", v.idInput), field("Client Secret", v.secretInput), save);
+  v.form.addEventListener("submit", (ev) => { ev.preventDefault(); saveApp(v); });
+  left.append(v.form);
+  const uriBox = el("div", "uri-hop");
+  uriBox.append(el("div", "uri-nhan", "Địa chỉ chuyển hướng (Redirect URI) — dán vào trang nhà phát triển:"));
+  for (const p of g.platforms) {
+    const row = el("div", "uri-dong");
+    if (g.platforms.length > 1) row.append(platformBadge(p));
+    const code = el("code", "dia-chi-uri");
+    row.append(code, button("Chép", "nho", () => copyText(code.textContent, code)));
+    v.uris.set(p, code);
+    uriBox.append(row);
+  }
+  left.append(uriBox);
+
+  /* cột phải: tài khoản */
+  const right = el("div", "nt-cot");
+  const accHead = el("div", "nt-hang");
+  accHead.append(el("h3", null, "2. Tài khoản"));
+  const adds = el("div", "hang-nut");
+  for (const p of g.platforms) adds.append(button(ADD_LABEL[p] || "Thêm tài khoản", "nho xanh", () => startOAuth(p)));
+  accHead.append(adds);
+  v.list = el("div", "tk-list");
+  right.append(accHead, v.list);
+  if (g.review) {
+    const sw = el("label", "cong-tac kiem-duyet-o");
+    v.review = el("input", "kiem-duyet");
+    v.review.type = "checkbox";
+    v.review.setAttribute("role", "switch");
+    const knob = el("span", "cong-tac-nen");
+    knob.setAttribute("aria-hidden", "true");
+    sw.append(v.review, knob, el("span", "kiem-duyet-chu", "Ứng dụng đã qua kiểm duyệt"));
+    v.review.addEventListener("change", () => toggleReview(v));
+    const note = el("div", "nt-ghi",
+      "Khi ứng dụng chưa được " + g.title + " kiểm duyệt, video chỉ đăng ở chế độ riêng tư (chỉ mình bạn xem). Bật khi ứng dụng đã được duyệt.");
+    const box = el("div", "kiem-duyet-hop");
+    box.append(sw, note);
+    right.append(box);
+  }
+
+  const body = el("div", "nt-than");
+  body.append(left, right);
+  v.root.append(head, body);
+  return v;
+}
+
+function renderAccounts(d) {
+  const a = state.acc;
+  a.data = d;
+  const box = $("tk-ds");
+  if (!a.cards.size) {
+    for (const g of APP_GROUPS) a.cards.set(g.app, makeAppCard(g));
+    box.replaceChildren(...Array.from(a.cards.values()).map((v) => v.root));
+  }
+  const seen = new Set();
+  for (const v of a.cards.values()) updateAppCard(v, d, seen);
+  for (const [id, entry] of a.rows) {
+    if (!seen.has(id)) { entry.el.remove(); a.rows.delete(id); }
+  }
+}
+
+function updateAppCard(v, d, seen) {
+  const g = v.g;
+  const app = (d.apps || {})[g.app] || {};
+  setText(v.appState, app.configured ? "Đã có ứng dụng · " + app.client_id_masked : "Chưa nhập ứng dụng");
+  setAttr(v.appState, "class", "ung-dung-tt " + (app.configured ? "co" : "chua"));
+  setAttr(v.idInput, "placeholder", app.configured ? "Nhập mã mới nếu muốn thay" : g.idHint);
+  for (const [p, code] of v.uris) setText(code, (d.redirect_uris || {})[p] || "");
+  if (v.review && !v.review.disabled) v.review.checked = !!(d.da_kiem_duyet || {})[g.review];
+
+  const mine = (d.accounts || []).filter((x) => g.platforms.includes(x.platform));
+  const multi = g.platforms.length > 1;
+  for (const x of mine) {
+    seen.add(x.id);
+    const key = JSON.stringify(x);
+    const cur = state.acc.rows.get(x.id);
+    if (cur && cur.key === key) continue;
+    const row = accountRow(x, multi);
+    if (cur) cur.el.replaceWith(row);
+    state.acc.rows.set(x.id, { key: key, el: row });
+  }
+  syncChildren(v.list, mine.length ? mine.map((x) => state.acc.rows.get(x.id).el) : [v.empty]);
+}
+
+function accountRow(a, multi) {
+  const row = el("div", "tk-dong");
+  row.dataset.id = a.id;
+  const name = el("div", "tk-ten");
+  const line = el("div", "tk-ten-dong");
+  if (multi) line.append(platformBadge(a.platform));
+  line.append(el("span", "tk-ten-chu", a.name));
+  line.title = a.name;
+  const st = accountStatus(a);
+  name.append(line, el("span", "tk-tt " + st.cls, st.text));
+  const sw = el("label", "cong-tac");
+  sw.title = "Tự đăng video mới của dự án vừa xong lên tài khoản này";
+  const box = el("input", "tu-dong");
+  box.type = "checkbox";
+  box.setAttribute("role", "switch");
+  box.setAttribute("aria-label", "Tự đăng — " + a.name);
+  box.checked = !!a.auto_post;
+  box.addEventListener("change", () => toggleAuto(a, box));
+  const knob = el("span", "cong-tac-nen");
+  knob.setAttribute("aria-hidden", "true");
+  sw.append(box, knob, el("span", "cong-tac-chu", "Tự đăng"));
+  const btns = el("div", "tk-nut");
+  if (st.relogin) btns.append(button("Đăng nhập lại", "nho chinh", () => startOAuth(a.platform)));
+  btns.append(confirmButton("Gỡ", "nho nguy", "go:" + a.id, () => removeAccount(row, a), "Bấm lần nữa để gỡ"));
+  row.append(name, sw, btns);
+  return row;
+}
+
+function appTitle(platform) {
+  const g = APP_GROUPS.find((x) => x.app === APP_OF[platform]);
+  return g ? g.title : platform;
+}
+
+/** Thêm / đăng nhập lại: mở luồng OAuth ngay trong tab này (máy chủ chuyển sang nền tảng). */
+function startOAuth(platform) {
+  const d = state.acc.data;
+  const app = d && d.apps ? d.apps[APP_OF[platform]] : null;
+  if (!app || !app.configured) {
+    toast("Chưa có ứng dụng " + appTitle(platform) + " — nhập Client ID và Client Secret rồi bấm Lưu trước.", true);
+    return;
+  }
+  location.assign("/oauth/" + platform + "/bat-dau");
+}
+
+async function saveApp(v) {
+  const id = v.idInput.value.trim();
+  const secret = v.secretInput.value.trim();
+  if (!id || !secret) {
+    toast("Cần nhập cả Client ID và Client Secret", true);
+    (id ? v.secretInput : v.idInput).focus();
+    return;
+  }
+  state.acc.gen++;
+  const out = await act(v.form, "/api/tai-khoan/ung-dung", { nen_tang: v.g.app, client_id: id, client_secret: secret });
+  if (!out) return;
+  v.idInput.value = "";
+  v.secretInput.value = "";
+  renderAccounts(out);
+  toast("Đã lưu ứng dụng " + v.g.title);
+}
+
+async function toggleAuto(a, box) {
+  box.disabled = true;
+  state.acc.gen++;
+  const out = await postJson("/api/tai-khoan/tu-dong", { id: a.id, bat: box.checked });
+  box.disabled = false;
+  if (!out) { box.checked = !box.checked; return; }
+  toast((box.checked ? "Bật" : "Tắt") + " tự đăng: " + a.name);
+  renderAccounts(out);
+}
+
+async function toggleReview(v) {
+  const box = v.review;
+  box.disabled = true;
+  state.acc.gen++;
+  const out = await postJson("/api/tai-khoan/kiem-duyet", { nen_tang: v.g.review, bat: box.checked });
+  box.disabled = false;
+  if (!out) { box.checked = !box.checked; return; }
+  toast(v.g.title + (box.checked ? ": video sẽ đăng công khai" : ": video sẽ đăng ở chế độ riêng tư"));
+  renderAccounts(out);
+}
+
+async function removeAccount(row, a) {
+  state.acc.gen++;
+  const out = await act(row, "/api/tai-khoan/go", { id: a.id }, true);
+  if (!out) return;
+  renderAccounts(out);
+  toast("Đã gỡ " + (PLATFORM_VI[a.platform] || a.platform) + ": " + a.name);
+}
+
+/* ================================================================ trang đăng bài */
+function setPostFilter(status) {
+  const p = state.posts;
+  if (p.filter === status) return;
+  p.filter = status;
+  for (const b of document.querySelectorAll("#loc-bai .loc-nut")) {
+    setAttr(b, "aria-pressed", b.dataset.status === status ? "true" : "false");
+  }
+  p.rows.clear();
+  p.loaded = false;
+  $("bai-ds").replaceChildren(el("div", "trong-rong", "Đang tải…"));
+  loadPosts();
+}
+
+async function loadPosts() {
+  const p = state.posts;
+  const seq = ++p.seq;
+  const filter = p.filter;
+  let d;
+  try {
+    d = await getJson("/api/bai-dang?status=" + encodeURIComponent(filter));
+  } catch (e) {
+    if (seq === p.seq && !p.loaded) {
+      $("bai-ds").replaceChildren(el("div", "trong-rong", "Chưa tải được danh sách bài đăng: " + e.message));
+    }
+    return;
+  }
+  if (seq !== p.seq) return; // đã đổi bộ lọc / có lần tải mới hơn
+  p.loaded = true;
+  renderPosts(d.posts || [], filter);
+}
+
+function renderPosts(posts, filter) {
+  const p = state.posts;
+  const box = $("bai-ds");
+  const now = serverNow();
+  const seen = new Set();
+  for (const x of posts) {
+    seen.add(x.id);
+    const hint = timeHint(x, now);
+    const key = JSON.stringify(x) + "|" + hint;
+    const cur = p.rows.get(x.id);
+    if (cur && cur.key === key) continue;
+    const row = postRow(x, hint);
+    if (cur) cur.el.replaceWith(row);
+    p.rows.set(x.id, { key: key, el: row });
+  }
+  for (const [id, entry] of p.rows) {
+    if (!seen.has(id)) { entry.el.remove(); p.rows.delete(id); }
+  }
+  if (!posts.length) {
+    const msg = EMPTY_POSTS[filter] || "Không có bài nào.";
+    const cur = box.querySelector(":scope > .trong-rong");
+    if (!cur || cur.textContent !== msg || box.children.length !== 1) box.replaceChildren(el("div", "trong-rong", msg));
+    return;
+  }
+  syncChildren(box, posts.map((x) => p.rows.get(x.id).el));
+}
+
+function safeUrl(u) {
+  return typeof u === "string" && /^https?:\/\//i.test(u) ? u : null;
+}
+
+function postRow(x, hint) {
+  const row = el("div", "bai-dong");
+  row.dataset.id = x.id;
+  const main = el("div", "bai-chinh");
+  const line1 = el("div", "bai-dong1");
+  line1.append(el("span", "bai-tk", x.account_name || "(tài khoản đã gỡ)"),
+    el("span", "bai-da", "#" + x.project_id + " · " + (x.project_title || "")));
+  const kind = KIND_VI[x.kind] || x.kind;
+  main.append(line1, el("div", "bai-phu", baseName(x.file) + " · " + kind));
+  if (x.error) main.append(el("div", x.status === "loi" ? "bai-loi" : "bai-canh-bao", x.error));
+  const url = safeUrl(x.url);
+  if (url) {
+    const a = el("a", "bai-link", "Xem bài đăng ↗");
+    a.href = url;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    main.append(a);
+  }
+  const when = el("div", "bai-gio");
+  when.append(el("div", null, fmtTime(x.scheduled_at)));
+  if (hint) when.append(el("div", "bai-goi-y" + (hint === "quá hạn" ? " qua-han" : ""), hint));
+  const btns = el("div", "bai-nut");
+  if (x.status === "loi") {
+    btns.append(button("Thử lại", "nho xanh", () => retryPost(row, x)));
+  }
+  if (x.status === "cho" || x.status === "loi") {
+    btns.append(
+      confirmButton("Đánh dấu đã đăng", "nho", "da-dang:" + x.id, () => markPosted(row, x), "Bấm lần nữa để xác nhận"),
+      confirmButton("Hủy", "nho nguy", "huy:" + x.id, () => cancelPost(row, x), "Bấm lần nữa để hủy"));
+  }
+  row.append(platformBadge(x.platform), main, when, el("span", "bai-tt tt-" + x.status, POST_STATUS_VI[x.status] || x.status), btns);
+  return row;
+}
+
+async function retryPost(row, x) {
+  const out = await act(row, "/api/bai-dang/thu-lai", { id: x.id }, true);
+  if (out) toast("Đã đưa bài vào hàng chờ, sẽ đăng ở lượt tới");
+}
+
+async function markPosted(row, x) {
+  const out = await act(row, "/api/bai-dang/da-dang", { id: x.id }, true);
+  if (out) toast("Đã đánh dấu đã đăng");
+}
+
+async function cancelPost(row, x) {
+  const out = await act(row, "/api/bai-dang/huy", { id: x.id }, true);
+  if (out) toast("Đã hủy bài đăng");
+}
+
+/* ================================================================ chi tiết: mục Đăng */
+function dangSection(pid, seq) {
+  const s = el("section", "dang-muc");
+  const body = el("div", "dang-than", "Đang tải tài khoản…");
+  s.append(el("h3", null, "ĐĂNG"), body);
+  loadDangSection(pid, seq, s, body);
+  return s;
+}
+
+async function loadDangSection(pid, seq, sec, body) {
+  let acc;
+  let posts;
+  try {
+    [acc, posts] = await Promise.all([getJson("/api/tai-khoan"), getJson("/api/bai-dang?pid=" + pid)]);
+  } catch (e) {
+    if (seq !== state.detailSeq) return;
+    body.replaceChildren(el("div", "trong-rong", "Chưa tải được tài khoản: " + e.message));
+    return;
+  }
+  if (seq !== state.detailSeq) return;
+  body.replaceChildren();
+  const accounts = acc.accounts || [];
+  const list = el("div", "dang-tk-ds");
+  const mini = el("div", "bai-nho-ds");
+  if (!accounts.length) {
+    const go = el("a", null, "Vào trang Tài khoản để thêm");
+    go.href = "#tai-khoan";
+    go.addEventListener("click", closeDetail);
+    const empty = el("div", "trong-rong", "Chưa có tài khoản nào. ");
+    empty.append(go);
+    body.append(empty);
+  } else {
+    for (const a of accounts) {
+      const st = accountStatus(a);
+      const lab = el("label", "dang-tk");
+      const box = el("input");
+      box.type = "checkbox";
+      box.dataset.account = a.id;
+      box.disabled = st.bad;
+      box.checked = !!a.auto_post && !st.bad;
+      lab.append(box, platformBadge(a.platform), el("span", "tk-ten-chu", a.name));
+      if (a.auto_post) lab.append(el("span", "nhat", "tự đăng"));
+      if (st.bad) lab.append(el("span", "tk-tt do", st.text));
+      list.append(lab);
+    }
+    const gap = state.snap ? formatNumber(state.snap.settings.khoang_cach_dang_gio) : "3";
+    const row = el("div", "hang-nut");
+    row.append(button("Đăng", "chinh", () => submitDang(pid, sec, list, mini)),
+      el("span", "nhat", "Video dài đăng ngay lên YouTube; các phần đăng lần lượt, cách nhau " + gap + " giờ."));
+    body.append(list, row);
+  }
+  body.append(mini);
+  renderMiniPosts(mini, posts.posts || []);
+}
+
+function renderMiniPosts(box, posts) {
+  if (!posts.length) {
+    box.replaceChildren(el("div", "nhat", "Dự án này chưa có bài đăng nào."));
+    return;
+  }
+  box.replaceChildren(el("div", "bai-nho-tieu-de", "Bài đăng của dự án"), ...posts.map((x) => {
+    const r = el("div", "bai-nho");
+    r.append(platformBadge(x.platform), el("span", "bai-nho-ten", (x.account_name || "?") + " · " + baseName(x.file)),
+      el("span", "nhat", fmtTime(x.scheduled_at)), el("span", "bai-tt tt-" + x.status, POST_STATUS_VI[x.status] || x.status));
+    return r;
+  }));
+}
+
+async function submitDang(pid, sec, list, mini) {
+  const ids = Array.from(list.querySelectorAll("input[data-account]:checked")).map((b) => Number(b.dataset.account));
+  if (!ids.length) { toast("Hãy chọn ít nhất một tài khoản", true); return; }
+  const out = await act(sec, "/api/dang", { pid: pid, account_ids: ids });
+  if (!out) return;
+  const n = (out.ids || []).length;
+  toast(n ? "Đã xếp " + n + " bài vào hàng chờ đăng" : "Các bài này đã có trong hàng chờ, không tạo thêm");
+  renderMiniPosts(mini, out.posts || []);
+}
+
 /* ================================================================ giao việc mới */
 function openNewTask() {
   const dlg = $("hop-giao");
@@ -814,7 +1342,7 @@ async function openDetail(pid) {
     return;
   }
   if (seq !== state.detailSeq) return; // đã mở dự án khác hoặc đã đóng ngăn
-  renderDetail(d);
+  renderDetail(d, seq);
 }
 
 function section(title, ...children) {
@@ -823,7 +1351,7 @@ function section(title, ...children) {
   return s;
 }
 
-function renderDetail(d) {
+function renderDetail(d, seq) {
   const p = d.project;
   $("chi-tiet-tieu-de").textContent = "#" + p.id + " · " + (p.title || p.request);
   const body = $("chi-tiet-than");
@@ -833,10 +1361,11 @@ function renderDetail(d) {
     el("div", null, "Chế độ: " + p.mode), el("div", null, "Yêu cầu: " + p.request));
   if (p.folder) info.append(el("div", "du-an-phu", "Thư mục: " + p.folder));
   body.append(section("THÔNG TIN", info));
+  if (p.status === "done") body.append(dangSection(p.id, seq));
   if (d.videos && d.videos.length) {
     body.append(section("VIDEO", ...d.videos.map((rel) => videoFigure(p.id, rel))));
   }
-  if (d.dang_bai) body.append(section("ĐĂNG BÀI", el("pre", "truyen", d.dang_bai)));
+  if (d.dang_bai) body.append(section("NỘI DUNG ĐĂNG BÀI", el("pre", "truyen", d.dang_bai)));
   const ul = el("ul");
   for (const rel of d.files || []) {
     const li = el("li");
@@ -870,6 +1399,9 @@ function init() {
   $("form-giao").addEventListener("submit", submitNewTask);
   $("giao-huy").addEventListener("click", () => $("hop-giao").close());
   $("chi-tiet-dong").addEventListener("click", closeDetail);
+  for (const b of document.querySelectorAll("#loc-bai .loc-nut")) {
+    b.addEventListener("click", () => setPostFilter(b.dataset.status));
+  }
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && !$("chi-tiet").hidden && !$("hop-giao").open) closeDetail();
   });

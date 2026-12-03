@@ -118,3 +118,20 @@ def test_leader_label_not_duplicated(cenv, capsys):  # noqa: F811
     lead_lines = [l for l in out.splitlines() if "claude1" in l]
     assert len(lead_lines) == 1 and lead_lines[0].count("(trưởng nhóm)") == 1
     assert "Claude Code" in lead_lines[0]
+
+
+def test_posts_loi_count_and_server_time(env):
+    now = _now(env)
+    snap = snapshot(env.engine, env.store, now)
+    assert snap["posts_loi"] == 0
+    assert snap["now"] == now.timestamp()
+    from congty.posting import accounts as acc
+    a = acc.upsert_account(env.store, "youtube", "C1", "Kênh")
+    pid = env.engine.start("Truyện", "auto")
+    with env.store._conn:
+        for i, status in enumerate(("loi", "loi", "cho", "da_dang")):
+            env.store._conn.execute(
+                "INSERT INTO posts (project_id, account_id, platform, kind, file, scheduled_at,"
+                " status, created_at) VALUES (?,?,?,?,?,?,?,?)",
+                (pid, a.id, "youtube", "short", f"video/phan_0{i}.mp4", 0, status, 0))
+    assert snapshot(env.engine, env.store, now)["posts_loi"] == 2

@@ -7,6 +7,9 @@ from pathlib import Path
 
 import pytest
 
+from congty.posting import accounts as acc
+from congty.posting import outbox
+from congty.secrets_store import SecretsStore
 from congty.store import WorkerState
 from congty.web.server import make_server, start_in_thread
 from test_engine import env  # noqa: F401
@@ -51,11 +54,14 @@ def ui(env, browser):
         "chatgpt1", [now - 100, now - 200], datetime(2026, 12, 3, 18, 6).timestamp(), None))
 
     wake = threading.Event()
+    secrets_path = env.tmp / "sec" / "secrets.json"
+    env.secrets = SecretsStore(secrets_path)
     server = make_server(env.company, env.workers, env.store.db_path, wake, port=0,
-                         clock=env.clock)
+                         clock=env.clock, secrets_path=secrets_path)
     start_in_thread(server)
     env.server = server
-    env.url = f"http://127.0.0.1:{server.server_address[1]}/"
+    env.port = server.server_address[1]
+    env.url = f"http://127.0.0.1:{env.port}/"
     page = browser.new_page(viewport={"width": 1440, "height": 900})
     env.errors = []
     page.on("console", lambda m: env.errors.append(m.text) if m.type == "error" else None)
@@ -331,7 +337,7 @@ def test_nav_tabs(ui):
         page.wait_for_url(f"**#{slug}")
         pg = page.locator(f"#trang-{slug}")
         sync_api.expect(pg).to_be_visible()
-        sync_api.expect(pg).to_contain_text("Sẽ có ở bước sau")
+        assert "Sẽ có ở bước sau" not in pg.inner_text()
         sync_api.expect(page.locator("#trang-tong-quan")).to_be_hidden()
         assert nav.locator("a[aria-current='page']").inner_text().strip() == name
     nav.get_by_role("link", name="Cài đặt").click()
@@ -496,3 +502,272 @@ def test_detail_panel_ignores_stale_response(ui):
     sync_api.expect(title).to_contain_text("Dự án thứ hai", timeout=3000)
     page.wait_for_timeout(1800)
     sync_api.expect(title).to_contain_text("Dự án thứ hai")
+
+
+# ---------------------------------------------------------------- tài khoản + đăng bài
+YT_ID = "123456789012-abcdefgh.apps.googleusercontent.com"
+YT_SECRET = "GOCSPX-TOP-SECRET-YT-1"
+META_ID = "998877665544"
+META_SECRET = "META-SECRET-ZZ-42"
+
+
+def _shot(page, name):
+    if os.environ.get("CONGTY_SCREENSHOT") == "1":
+        out = ROOT / "docs" / "screenshots" / f"{name}.png"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        page.evaluate("document.getElementById('thong-bao').replaceChildren()")
+        page.wait_for_timeout(300)
+        page.screenshot(path=str(out), full_page=True)
+
+
+def _done_project(env, title="Ngôi nhà số 13", parts=2):
+    pid = env.engine.start(f"Truyện {title}", "auto")
+    folder = Path(env.store.get_project(pid).folder)
+    (folder / "video").mkdir(parents=True, exist_ok=True)
+    (folder / "video" / "ban_dai.mp4").write_bytes(b"long")
+    for i in range(1, parts + 1):
+        (folder / "video" / f"phan_{i:02d}.mp4").write_bytes(b"part")
+    env.store.set_project(pid, status="done", title=title)
+    return pid
+
+
+def _post(env, pid, account, file, status, offset_h=0.0, kind="short", error=None, url=None):
+    t = env.clock().timestamp() + offset_h * 3600
+    with env.store._conn:
+        cur = env.store._conn.execute(
+            "INSERT INTO posts (project_id, account_id, platform, kind, file, title, caption,"
+            " scheduled_at, status, attempts, error, url, created_at)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (pid, account.id, account.platform, kind, file, "Tiêu đề", "", t, status,
+             1 if status == "loi" else 0, error, url, t))
+    return int(cur.lastrowid)
+
+
+def test_accounts_page(ui):
+    page = ui.page
+    dialogs = []
+    page.on("dialog", lambda d: (dialogs.append(d.message), d.dismiss()))
+    page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    ui.secrets.set("app:youtube", {"client_id": YT_ID, "client_secret": YT_SECRET})
+    ui.secrets.set("app:meta", {"client_id": META_ID, "client_secret": META_SECRET})
+    yt = acc.upsert_account(ui.store, "youtube", "UC1", "Kênh Truyện Ma <b>đêm</b>")
+    fb = acc.upsert_account(ui.store, "facebook", "P1", "Trang Ma")
+    acc.set_status(ui.store, fb.id, "can_dang_nhap_lai")
+    acc.upsert_account(ui.store, "instagram", "IG1", "ig_truyenma",
+                       token_expires_at=time.time() + 3.5 * 86400)
+    page.goto(ui.url + "#tai-khoan")
+    pg = page.locator("#trang-tai-khoan")
+    yt_card = pg.locator(".nen-tang[data-nen-tang='youtube']")
+    tt_card = pg.locator(".nen-tang[data-nen-tang='tiktok']")
+    meta_card = pg.locator(".nen-tang[data-nen-tang='meta']")
+    sync_api.expect(yt_card).to_contain_text("Kênh Truyện Ma <b>đêm</b>", timeout=5000)
+    # địa chỉ chuyển hướng đúng từng nền tảng; mã ứng dụng chỉ hiện dạng che
+    base = f"http://127.0.0.1:{ui.port}/oauth/"
+    sync_api.expect(yt_card.locator(".dia-chi-uri")).to_have_text(base + "youtube/callback")
+    sync_api.expect(tt_card.locator(".dia-chi-uri")).to_have_text(base + "tiktok/callback")
+    assert meta_card.locator(".dia-chi-uri").all_inner_texts() == [
+        base + "facebook/callback", base + "instagram/callback"]
+    sync_api.expect(yt_card.locator(".ung-dung-tt")).to_contain_text("1234….com")
+    sync_api.expect(tt_card.locator(".ung-dung-tt")).to_contain_text("Chưa nhập")
+    html = page.content()
+    for secret in (YT_SECRET, META_SECRET, YT_ID, META_ID):
+        assert secret not in html
+    secret_inputs = pg.locator("input.o-bi-mat")
+    assert secret_inputs.count() == 3
+    for i in range(3):
+        box = secret_inputs.nth(i)
+        assert box.get_attribute("type") == "password"
+        assert box.get_attribute("autocomplete") == "off"
+        assert box.input_value() == ""
+    assert yt_card.locator("b").count() == 0
+    # trạng thái tài khoản
+    fb_row = meta_card.locator(".tk-dong", has_text="Trang Ma")
+    sync_api.expect(fb_row.locator(".tk-tt")).to_have_text("Cần đăng nhập lại")
+    sync_api.expect(fb_row.get_by_role("button", name="Đăng nhập lại")).to_have_count(1)
+    ig_row = meta_card.locator(".tk-dong", has_text="ig_truyenma")
+    sync_api.expect(ig_row.locator(".tk-tt")).to_contain_text("Còn 3 ngày")
+    # Kiểm duyệt chỉ có ở YouTube/TikTok, kèm ghi chú riêng tư
+    assert meta_card.locator("input.kiem-duyet").count() == 0
+    sync_api.expect(yt_card).to_contain_text("riêng tư")
+
+    # bật tự đăng → lưu, tải lại vẫn bật
+    yt_row = yt_card.locator(".tk-dong", has_text="Kênh Truyện Ma")
+    switch = yt_row.locator("input.tu-dong")
+    assert not switch.is_checked()
+    with page.expect_response(lambda r: r.url.endswith("/api/tai-khoan/tu-dong")) as resp:
+        yt_row.locator("label.cong-tac", has=page.locator("input.tu-dong")).click()
+    assert resp.value.status == 200
+    assert acc.get_account(ui.store, yt.id).auto_post is True
+    page.reload()
+    sync_api.expect(yt_card.locator(".tk-dong", has_text="Kênh Truyện Ma")
+                    .locator("input.tu-dong")).to_be_checked(timeout=5000)
+
+    # đã qua kiểm duyệt (YouTube)
+    kd = yt_card.locator("input.kiem-duyet")
+    with page.expect_response(lambda r: r.url.endswith("/api/tai-khoan/kiem-duyet")):
+        yt_card.locator("label.cong-tac", has=page.locator("input.kiem-duyet")).click()
+    assert ui.store.get_setting("da_kiem_duyet_youtube") == "1"
+    sync_api.expect(kd).to_be_checked()
+
+    # chép địa chỉ chuyển hướng
+    yt_card.get_by_role("button", name="Chép").click()
+    sync_api.expect(page.locator("#thong-bao")).to_contain_text("Đã chép")
+    assert page.evaluate("navigator.clipboard.readText()") == base + "youtube/callback"
+
+    # TikTok chưa có ứng dụng: Thêm tài khoản chỉ nhắc, không rời trang
+    tt_card.get_by_role("button", name="Thêm tài khoản").click()
+    sync_api.expect(page.locator("#thong-bao")).to_contain_text("Client ID")
+    assert page.url.endswith("#tai-khoan")
+    # lưu ứng dụng TikTok: ô trống lại, khóa bí mật không hiện ở đâu
+    tt_card.locator("input.o-ma").fill("tiktok-client-key-0001")
+    tt_card.locator("input.o-bi-mat").fill("TT-SECRET-XYZ-9")
+    with page.expect_response(lambda r: r.url.endswith("/api/tai-khoan/ung-dung")) as resp:
+        tt_card.get_by_role("button", name="Lưu").click()
+    assert resp.value.status == 200
+    assert ui.secrets.get("app:tiktok") == {"client_id": "tiktok-client-key-0001",
+                                            "client_secret": "TT-SECRET-XYZ-9"}
+    sync_api.expect(tt_card.locator(".ung-dung-tt")).to_contain_text("tikt…0001")
+    assert tt_card.locator("input.o-bi-mat").input_value() == ""
+    assert tt_card.locator("input.o-ma").input_value() == ""
+    assert "TT-SECRET-XYZ-9" not in page.content()
+    _shot(page, "tai-khoan")
+
+    # Gỡ: bấm hai lần, không hộp thoại
+    yt_row = yt_card.locator(".tk-dong", has_text="Kênh Truyện Ma")
+    yt_row.get_by_role("button", name="Gỡ").click()
+    assert acc.get_account(ui.store, yt.id) is not None
+    with page.expect_response(lambda r: r.url.endswith("/api/tai-khoan/go")):
+        yt_row.get_by_role("button", name="Bấm lần nữa để gỡ").click()
+    assert acc.get_account(ui.store, yt.id) is None
+    sync_api.expect(yt_card.locator(".tk-dong")).to_have_count(0, timeout=5000)
+
+    # Thêm tài khoản: mở /oauth/<nền tảng>/bat-dau ngay trong tab này
+    page.route("**/oauth/youtube/bat-dau",
+               lambda r: r.fulfill(status=200, content_type="text/html", body="<p>ok</p>"))
+    yt_card.get_by_role("button", name="Thêm tài khoản").click()
+    page.wait_for_url("**/oauth/youtube/bat-dau", timeout=5000)
+    assert dialogs == []
+    assert [e for e in ui.errors if "status of 400" not in e] == []
+
+
+def test_posts_page_filters_and_actions(ui):
+    page = ui.page
+    dialogs = []
+    page.on("dialog", lambda d: (dialogs.append(d.message), d.dismiss()))
+    pid = _done_project(ui, "Ngôi nhà số 13")
+    yt = acc.upsert_account(ui.store, "youtube", "UC1", "Kênh Truyện Ma")
+    tt = acc.upsert_account(ui.store, "tiktok", "T1", "@truyenma")
+    bad = _post(ui, pid, tt, "video/phan_01.mp4", "loi",
+                error="Video quá dài <b>x</b> — TikTok từ chối")
+    wait1 = _post(ui, pid, yt, "video/phan_01.mp4", "cho", offset_h=3, kind="short")
+    wait2 = _post(ui, pid, yt, "video/phan_02.mp4", "cho", offset_h=6, kind="short")
+    _post(ui, pid, yt, "video/ban_dai.mp4", "da_dang", offset_h=-1, kind="video",
+          url="https://youtu.be/abc123")
+    page.goto(ui.url)
+    tab_badge = page.locator("nav.trang-nav a[data-trang='dang-bai'] .dem-loi")
+    sync_api.expect(tab_badge).to_have_text("1", timeout=5000)
+    page.locator("nav.trang-nav").get_by_role("link", name="Đăng bài").click()
+    pg = page.locator("#trang-dang-bai")
+    rows = pg.locator(".bai-dong")
+    # mặc định: Chờ đăng, giờ địa phương + còn X giờ
+    sync_api.expect(rows).to_have_count(2, timeout=5000)
+    first = pg.locator(f".bai-dong[data-id='{wait1}']")
+    sync_api.expect(first).to_contain_text("13:00 03/12")
+    sync_api.expect(first).to_contain_text("còn 3 giờ")
+    sync_api.expect(first).to_contain_text("Chờ đăng")
+    sync_api.expect(first.locator(".nen-tang-nhan")).to_have_text("YouTube")
+    sync_api.expect(first).to_contain_text("Ngôi nhà số 13")
+    sync_api.expect(first).to_contain_text("phan_01.mp4")
+
+    # lọc Lỗi
+    pg.locator("#loc-bai").get_by_role("button", name="Lỗi").click()
+    row = pg.locator(f".bai-dong[data-id='{bad}']")
+    sync_api.expect(row).to_have_count(1, timeout=5000)
+    sync_api.expect(rows).to_have_count(1)
+    sync_api.expect(row).to_contain_text("Video quá dài <b>x</b> — TikTok từ chối")
+    assert row.locator("b").count() == 0
+    sync_api.expect(row.locator(".nen-tang-nhan")).to_have_text("TikTok")
+    sync_api.expect(row).to_contain_text("@truyenma")
+    sync_api.expect(row.locator(".bai-tt")).to_have_text("Lỗi")
+    with page.expect_response(lambda r: r.url.endswith("/api/bai-dang/thu-lai")) as resp:
+        row.get_by_role("button", name="Thử lại").click()
+    assert resp.value.status == 200
+    assert outbox.get_post(ui.store, bad).status == "cho"
+    sync_api.expect(row).to_have_count(0, timeout=5000)
+    sync_api.expect(tab_badge).to_be_hidden(timeout=5000)
+    pg.get_by_role("button", name="Chờ", exact=True).click()
+    sync_api.expect(pg.locator(f".bai-dong[data-id='{bad}']")).to_contain_text("Chờ đăng",
+                                                                              timeout=5000)
+    sync_api.expect(pg.locator(f".bai-dong[data-id='{bad}']")).to_contain_text("đến giờ đăng")
+    _shot(page, "dang-bai")
+
+    # Hủy: bấm hai lần
+    r2 = pg.locator(f".bai-dong[data-id='{wait2}']")
+    r2.get_by_role("button", name="Hủy").click()
+    assert outbox.get_post(ui.store, wait2) is not None
+    with page.expect_response(lambda r: r.url.endswith("/api/bai-dang/huy")):
+        r2.get_by_role("button", name="Bấm lần nữa để hủy").click()
+    assert outbox.get_post(ui.store, wait2) is None
+    sync_api.expect(r2).to_have_count(0, timeout=5000)
+
+    # Đánh dấu đã đăng: bấm hai lần
+    r1 = pg.locator(f".bai-dong[data-id='{wait1}']")
+    r1.get_by_role("button", name="Đánh dấu đã đăng").click()
+    with page.expect_response(lambda r: r.url.endswith("/api/bai-dang/da-dang")):
+        r1.get_by_role("button", name="Bấm lần nữa để xác nhận").click()
+    assert outbox.get_post(ui.store, wait1).status == "da_dang"
+
+    # Đã đăng: liên kết mở tab mới
+    pg.get_by_role("button", name="Đã đăng", exact=True).click()
+    link = pg.locator("a[href='https://youtu.be/abc123']")
+    sync_api.expect(link).to_have_count(1, timeout=5000)
+    assert link.get_attribute("target") == "_blank"
+    assert "noopener" in link.get_attribute("rel")
+    sync_api.expect(pg.locator(f".bai-dong[data-id='{wait1}'] .bai-tt")).to_have_text("Đã đăng")
+    assert dialogs == []
+    assert ui.errors == []
+
+
+def test_detail_dang_panel_creates_posts(ui):
+    page = ui.page
+    pid = _done_project(ui, "Chiếc gương cổ", parts=1)
+    yt = acc.upsert_account(ui.store, "youtube", "UC1", "Kênh Truyện Ma")
+    acc.set_auto_post(ui.store, yt.id, True)
+    tt = acc.upsert_account(ui.store, "tiktok", "T1", "@truyenma")
+    fb = acc.upsert_account(ui.store, "facebook", "P1", "Trang Ma")
+    acc.set_status(ui.store, fb.id, "can_dang_nhap_lai")
+    page.goto(ui.url)
+    # dự án chưa xong: không có mục Đăng
+    page.locator(".du-an-dong", has_text=f"#{ui.pid}").get_by_role("button", name="Chi tiết").click()
+    panel = page.locator("#chi-tiet")
+    sync_api.expect(panel).to_contain_text("THÔNG TIN", timeout=5000)
+    assert panel.locator(".dang-muc").count() == 0
+
+    page.locator(".du-an-dong", has_text=f"#{pid}").get_by_role("button", name="Chi tiết").click()
+    box = panel.locator(".dang-muc")
+    sync_api.expect(box).to_have_count(1, timeout=5000)
+    yt_box = box.locator(f"input[data-account='{yt.id}']")
+    tt_box = box.locator(f"input[data-account='{tt.id}']")
+    fb_box = box.locator(f"input[data-account='{fb.id}']")
+    sync_api.expect(yt_box).to_be_checked()
+    assert not tt_box.is_checked()
+    assert fb_box.is_disabled()
+    sync_api.expect(box).to_contain_text("Cần đăng nhập lại")
+    tt_box.check()
+    with page.expect_response(lambda r: r.url.endswith("/api/dang")) as resp:
+        box.get_by_role("button", name="Đăng", exact=True).click()
+    assert resp.value.status == 200
+    made = outbox.list_posts(ui.store, project_id=pid)
+    assert sorted((p.platform, p.file) for p in made) == [
+        ("tiktok", "video/phan_01.mp4"), ("youtube", "video/ban_dai.mp4"),
+        ("youtube", "video/phan_01.mp4")]
+    sync_api.expect(box.locator(".bai-nho")).to_have_count(3, timeout=5000)
+    sync_api.expect(page.locator("#thong-bao")).to_contain_text("3 bài")
+    assert ui.errors == []
+
+
+def test_app_js_uses_no_browser_dialogs():
+    js = (ROOT / "src/congty/web/static/app.js").read_text(encoding="utf-8")
+    for bad in ("confirm(", "alert(", "prompt("):
+        assert bad not in js
+    assert "innerHTML" not in js

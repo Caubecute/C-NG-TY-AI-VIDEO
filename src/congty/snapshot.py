@@ -139,7 +139,11 @@ def snapshot(engine: Engine, store: Store, now: datetime) -> dict:
     for p in sorted(mine, key=lambda p: p.id, reverse=True)[:MAX_PROJECTS]:
         projects.append(project_dict(engine, p))
 
+    posts_loi = store._conn.execute("SELECT COUNT(*) FROM posts WHERE status='loi'").fetchone()[0]
+
     return {
+        "now": ts,
+        "posts_loi": int(posts_loi),
         "company": {"id": company.id, "name": company.name, "others": _others(engine)},
         "settings": settings_dict(company, store),
         "counts": counts, "leader": leader, "workers": workers, "links": links,

@@ -113,8 +113,6 @@ select {
 /* ---------------------------------------------------------------- khung chung */
 main { padding: 16px 24px 32px; }
 .trang { display: flex; flex-direction: column; gap: 16px; }
-.trang-trong { padding: 48px 16px; text-align: center; }
-.trang-trong-chu { font-size: 16px; font-weight: 650; color: #3b4652; margin-bottom: 4px; }
 
 /* ---------------------------------------------------------------- trang cài đặt */
 .cai-dat { max-width: 820px; }
@@ -311,3 +309,118 @@ main { padding: 16px 24px 32px; }
 .ngan-than a { color: var(--lam); text-decoration: none; }
 .ngan-than a:hover { text-decoration: underline; }
 .ngan-than video { width: 100%; max-height: 300px; background: #000; border-radius: 8px; }
+
+/* ---------------------------------------------------------------- huy hiệu đếm lỗi trên thẻ trang */
+.dem-loi {
+  display: inline-block; min-width: 18px; height: 18px; padding: 0 5px; margin-left: 6px;
+  border-radius: 9px; background: var(--do); color: #fff; font-size: 11.5px; font-weight: 700;
+  line-height: 18px; text-align: center; vertical-align: 1px; font-variant-numeric: tabular-nums;
+}
+
+/* nhãn nền tảng: chữ, màu trung tính (không dùng màu thương hiệu) */
+.nen-tang-nhan {
+  display: inline-block; padding: 1px 8px; border-radius: 6px; font-size: 12px; font-weight: 650;
+  white-space: nowrap; border: 1px solid transparent; text-align: center;
+}
+.nt-youtube { background: #f3eee6; color: #6b4f2a; border-color: #e6dccb; }
+.nt-tiktok { background: #e7f1ef; color: #24605a; border-color: #cfe3df; }
+.nt-facebook { background: #eceff7; color: #3b4a7a; border-color: #d6dcee; }
+.nt-instagram { background: #f4ebf2; color: #7a3b6a; border-color: #e8d4e3; }
+
+/* ---------------------------------------------------------------- trang tài khoản */
+.tk-gioi-thieu { font-size: 13px; }
+.tk-gioi-thieu b { color: var(--chu); font-weight: 650; }
+.tk-ds { display: flex; flex-direction: column; gap: 16px; }
+.nt-tieu-de { display: flex; align-items: baseline; gap: 10px; }
+.ung-dung-tt { font-size: 12.5px; font-weight: 600; padding: 2px 10px; border-radius: 999px; white-space: nowrap; }
+.ung-dung-tt.co { background: var(--xanh-nen); color: #17803f; }
+.ung-dung-tt.chua { background: var(--cam-nen); color: #a0611a; }
+.nt-than { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); }
+.nt-cot { padding: 14px 18px 16px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.nt-cot + .nt-cot { border-left: 1px solid #eef1f5; }
+.nt-cot h3 { margin: 0; font-size: 13px; color: #3b4652; letter-spacing: .02em; }
+.nt-ghi { font-size: 12.5px; color: var(--chu-nhat); }
+.nt-hang { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.ung-dung-form { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 10px; align-items: end; }
+.ung-dung-form input, .ung-dung-form .nut { height: 34px; }
+.truong input {
+  font-weight: 400; padding: 6px 10px; border: 1px solid var(--vien); border-radius: 8px; background: #fff; min-width: 0;
+}
+.truong input:focus, .truong textarea:focus { outline: 2px solid #bcd0f5; border-color: var(--lam); }
+.uri-hop { background: #f7f9fb; border: 1px solid #edf0f4; border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
+.uri-nhan { font-size: 12.5px; color: var(--chu-nhat); }
+.uri-dong { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.dia-chi-uri {
+  flex: 1; min-width: 0; font-family: Consolas, "Cascadia Mono", ui-monospace, monospace; font-size: 12.5px;
+  background: #fff; border: 1px solid var(--vien); border-radius: 6px; padding: 4px 8px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; user-select: all;
+}
+.tk-list { display: flex; flex-direction: column; border: 1px solid #eef1f5; border-radius: 10px; }
+.tk-list .trong-rong { padding: 12px 14px; }
+.tk-dong {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 14px; align-items: center;
+  padding: 8px 12px; border-bottom: 1px solid #eef1f5;
+}
+.tk-dong:last-child { border-bottom: none; }
+.tk-ten { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; min-width: 0; }
+.tk-ten-dong { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
+.tk-ten-chu { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.tk-tt { font-size: 12px; font-weight: 650; padding: 1px 9px; border-radius: 999px; white-space: nowrap; }
+.tk-tt.xanh { background: var(--xanh-nen); color: #17803f; }
+.tk-tt.cam { background: var(--cam-nen); color: #a0611a; }
+.tk-tt.do { background: var(--do); color: #fff; }
+.tk-nut { display: flex; gap: 6px; justify-content: flex-end; }
+.kiem-duyet-hop { display: flex; flex-direction: column; gap: 4px; padding-top: 4px; }
+.kiem-duyet-chu { color: var(--chu); font-weight: 600; }
+
+/* ---------------------------------------------------------------- trang đăng bài */
+.loc { display: inline-flex; background: #f0f2f5; border-radius: 9px; padding: 3px; gap: 2px; }
+.loc-nut {
+  border: none; background: transparent; padding: 4px 12px; border-radius: 7px; cursor: pointer;
+  color: var(--chu-nhat); font-weight: 600; font-size: 13px; white-space: nowrap;
+}
+.loc-nut:hover { color: var(--chu); }
+.loc-nut[aria-pressed="true"] { background: #fff; color: var(--chu); box-shadow: 0 1px 2px rgba(16,24,40,.12); }
+.loc-nut:focus-visible { outline: 2px solid var(--lam); outline-offset: 1px; }
+.bai-dong {
+  display: grid; grid-template-columns: 88px minmax(0, 1fr) 130px 104px 300px; gap: 14px; align-items: center;
+  padding: 10px 16px; border-bottom: 1px solid #eef1f5;
+}
+.bai-dong:last-child { border-bottom: none; }
+.bai-chinh { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.bai-dong1 { display: flex; gap: 10px; align-items: baseline; min-width: 0; }
+.bai-tk { font-weight: 650; white-space: nowrap; }
+.bai-da { color: #33404d; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.bai-phu { font-size: 12px; color: var(--chu-nhat); }
+.bai-loi, .bai-canh-bao {
+  font-size: 12.5px; border-radius: 6px; padding: 3px 8px; margin-top: 3px; word-break: break-word;
+  width: max-content; max-width: 100%;
+}
+.bai-dong > .nen-tang-nhan, .bai-nho > .nen-tang-nhan { justify-self: start; }
+.bai-loi { background: var(--do-nen); color: #9b2c2c; }
+.bai-canh-bao { background: var(--cam-nen); color: #8a5310; }
+.bai-link { font-size: 13px; color: var(--lam); text-decoration: none; width: max-content; }
+.bai-link:hover { text-decoration: underline; }
+.bai-gio { font-variant-numeric: tabular-nums; font-size: 13px; }
+.bai-goi-y { font-size: 12px; color: var(--chu-nhat); }
+.bai-goi-y.qua-han { color: var(--cam); font-weight: 600; }
+.bai-tt { font-size: 12px; font-weight: 650; padding: 1px 9px; border-radius: 999px; text-align: center; white-space: nowrap; width: max-content; }
+.bai-tt.tt-cho { background: var(--lam-nen); color: #1f4f9e; }
+.bai-tt.tt-dang_tai { background: #fff6d6; color: #8a6d00; }
+.bai-tt.tt-da_dang { background: var(--xanh-nen); color: #17803f; }
+.bai-tt.tt-loi { background: var(--do-nen); color: #b33030; }
+.bai-nut { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
+
+/* ---------------------------------------------------------------- chi tiết: mục Đăng */
+.dang-muc { background: #f7f9fb; border: 1px solid #e8ecf1; border-radius: 10px; padding: 10px 12px; }
+.dang-than { display: flex; flex-direction: column; gap: 10px; }
+.dang-tk-ds { display: flex; flex-direction: column; gap: 4px; }
+.dang-tk { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-radius: 6px; cursor: pointer; }
+.dang-tk:hover { background: #eef2f6; }
+.dang-tk input { width: 16px; height: 16px; accent-color: var(--lam); margin: 0; }
+.dang-tk input:disabled + .nen-tang-nhan { opacity: .6; }
+.dang-than .hang-nut .nhat { font-size: 12px; }
+.bai-nho-ds { display: flex; flex-direction: column; gap: 4px; border-top: 1px solid #e8ecf1; padding-top: 8px; }
+.bai-nho-tieu-de { font-size: 12px; font-weight: 650; color: #3b4652; }
+.bai-nho { display: grid; grid-template-columns: 82px minmax(0, 1fr) auto auto; gap: 8px; align-items: center; font-size: 13px; }
+.bai-nho-ten { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
