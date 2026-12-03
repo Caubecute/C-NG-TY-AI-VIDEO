@@ -79,6 +79,18 @@ def make_server(company, workers, db_path: Path, wake: threading.Event,
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "congty"
+        timeout = 30  # request treo (Content-Length nói dối) không giữ luồng mãi
+
+        def _hosts(self) -> set[str]:
+            port = self.server.server_address[1]
+            return {f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}"}
+
+        def _host_ok(self) -> bool:
+            """Chặn DNS rebinding: chỉ nhận Host là địa chỉ cục bộ đúng cổng."""
+            if (self.headers.get("Host") or "").lower() not in self._hosts():
+                self._err(421, "Host không hợp lệ")
+                return False
+            return True
 
         def log_message(self, *a):  # im lặng
             pass
@@ -135,6 +147,8 @@ def make_server(company, workers, db_path: Path, wake: threading.Event,
 
         # ------------------------------------------------------------ GET
         def do_GET(self) -> None:
+            if not self._host_ok():
+                return
             path = urlsplit(self.path).path
             if path == "/":
                 return self._static("index.html")
@@ -220,6 +234,9 @@ def make_server(company, workers, db_path: Path, wake: threading.Event,
                 self.send_header("Content-Length", str(length))
                 self.send_header("Accept-Ranges", "bytes")
                 self.send_header("Cache-Control", "no-store")
+                # tệp do AI sinh (.html/.svg) không được chạy cùng origin với bảng điều khiển
+                self.send_header("Content-Security-Policy", "sandbox")
+                self.send_header("X-Content-Type-Options", "nosniff")
                 self.end_headers()
                 if self.command == "HEAD":
                     return
@@ -270,6 +287,11 @@ def make_server(company, workers, db_path: Path, wake: threading.Event,
             return v
 
         def do_POST(self) -> None:
+            if not self._host_ok():
+                return
+            origin = self.headers.get("Origin")
+            if origin is not None and origin.lower() not in {f"http://{h}" for h in self._hosts()}:
+                return self._err(403, "Nguồn gửi không hợp lệ")
             path = urlsplit(self.path).path
             routes = {"/api/giao", "/api/duyet", "/api/bo", "/api/thu-lai", "/api/mo",
                       "/api/cai-dat"}

@@ -174,3 +174,30 @@ def test_static_index_served(srv):
     assert req(srv, "GET", "/static/../server.py")[0] == 404
     assert req(srv, "GET", "/static/%2e%2e/server.py")[0] == 404
     assert req(srv, "GET", "/static/nope.js")[0] == 404
+
+
+def test_host_allow_list(srv):
+    for host in ("evil.example", "evil.example:%d" % srv.port, "127.0.0.1", "localhost:1"):
+        st, h, b = req(srv, "GET", "/api/trang-thai", headers={"Host": host})
+        assert st == 421 and json.loads(b)["loi"] == "Host không hợp lệ", host
+    assert req(srv, "POST", "/api/giao", {"yeu_cau": "x"}, headers={"Host": "evil.example"})[0] == 421
+    for host in (f"127.0.0.1:{srv.port}", f"localhost:{srv.port}", f"[::1]:{srv.port}"):
+        assert req(srv, "GET", "/api/trang-thai", headers={"Host": host})[0] == 200, host
+
+
+def test_post_foreign_origin_rejected(srv):
+    st, h, b = req(srv, "POST", "/api/cai-dat", {"default_mode": "auto"},
+                   headers={"Origin": "http://evil.example"})
+    assert st == 403
+    st, h, b = req(srv, "POST", "/api/cai-dat", {"default_mode": "auto"},
+                   headers={"Origin": f"http://localhost:{srv.port}"})
+    assert st == 200
+
+
+def test_tep_security_headers(srv):
+    pid, _ = make_project_with_file(srv)
+    h = req(srv, "GET", f"/tep/{pid}/a.bin")[1]
+    assert h["Content-Security-Policy"] == "sandbox"
+    assert h["X-Content-Type-Options"] == "nosniff"
+    h = req(srv, "GET", f"/tep/{pid}/a.bin", headers={"Range": "bytes=0-9"})[1]
+    assert h["Content-Security-Policy"] == "sandbox"
