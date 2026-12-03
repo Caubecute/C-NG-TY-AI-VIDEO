@@ -146,3 +146,72 @@ def test_clear_busy_also_clears_label_and_since(tmp_path):
     ws = store.worker_state("w1")
     assert (ws.busy_project, ws.busy_label, ws.busy_since) == (None, None, None)
     store.close()
+
+
+def test_schedule_enabled_setting_overrides_yaml(tmp_path):
+    from congty.scheduler import schedule_enabled
+
+    class Co:
+        schedule = Schedule(enabled=False)
+    store = Store(tmp_path / "a.db")
+    assert schedule_enabled(Co, store) is False
+    store.set_setting("schedule_enabled", "1")
+    assert schedule_enabled(Co, store) is True
+    Co.schedule = Schedule(enabled=True)
+    store.set_setting("schedule_enabled", "0")
+    assert schedule_enabled(Co, store) is False
+    store.set_setting("schedule_enabled", None)
+    assert schedule_enabled(Co, store) is True
+    store.close()
+
+
+def test_setting_enables_due_runs_in_serve(tmp_path):
+    store = Store(tmp_path / "a.db")
+    now_dt = datetime.fromtimestamp(time.time())
+    eng = FakeEngine(Schedule(enabled=False, times=["00:00"]), now_dt, store)
+    store.add_event("schedule", "x")
+    store._conn.execute("UPDATE events SET ts=ts-86400")
+    store._conn.commit()
+    store.set_setting("schedule_enabled", "1")
+    serve(eng, store, once=True)
+    assert len(eng.started) == 1
+    store.close()
+
+
+def test_serve_wakes_early(tmp_path):
+    import threading
+    store = Store(tmp_path / "a.db")  # mỗi luồng một kết nối sqlite
+    eng = FakeEngine(Schedule(), datetime.now(), store)
+    wake, stop = threading.Event(), threading.Event()
+
+    def run():
+        with Store(tmp_path / "a.db") as s2:
+            serve(eng, s2, poll_seconds=30, wake=wake, stop=stop)
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    deadline = time.time() + 5
+    while eng.resumed < 1 and time.time() < deadline:
+        time.sleep(0.01)
+    assert eng.resumed == 1
+    t0 = time.time()
+    wake.set()
+    while eng.resumed < 2 and time.time() < t0 + 2:
+        time.sleep(0.01)
+    assert eng.resumed == 2 and time.time() - t0 < 1
+    assert not wake.is_set()  # cleared after waking
+    stop.set()
+    wake.set()
+    t.join(2)
+    assert not t.is_alive()
+    store.close()
+
+
+def test_serve_stop_preset_runs_one_iteration(tmp_path):
+    import threading
+    store = Store(tmp_path / "a.db")
+    eng = FakeEngine(Schedule(), datetime.now(), store)
+    stop = threading.Event()
+    stop.set()
+    serve(eng, store, poll_seconds=30, stop=stop)
+    assert eng.resumed == 1
+    store.close()

@@ -6,7 +6,8 @@ from datetime import datetime
 from .config import Worker
 from .engine import Engine
 from .quota import usage
-from .store import Store
+from .scheduler import schedule_enabled
+from .store import Project, Store
 
 STATUS_VI = {"running": "đang chạy", "awaiting_approval": "chờ duyệt",
              "waiting_quota": "chờ hạn mức", "error": "lỗi", "done": "xong",
@@ -70,6 +71,17 @@ def _others(engine: Engine) -> list[str]:
         return []
 
 
+def project_dict(engine: Engine, p: Project) -> dict:
+    waiting = p.status == "awaiting_approval"
+    pend = engine.pending_step(p.id) if waiting else None
+    return {
+        "id": p.id, "title": p.title, "request": p.request, "status": p.status,
+        "status_vi": STATUS_VI.get(p.status, p.status), "mode": p.mode,
+        "waiting": _waiting(engine, p.id) if waiting else None,
+        "pending": {"step": pend[0], "kind": pend[1]} if pend else None,
+        "folder": p.folder}
+
+
 def snapshot(engine: Engine, store: Store, now: datetime) -> dict:
     company = engine.company
     ts = now.timestamp()
@@ -99,20 +111,12 @@ def snapshot(engine: Engine, store: Store, now: datetime) -> dict:
     mine = [p for p in store.list_projects() if p.company_id == company.id]
     projects = []
     for p in sorted(mine, key=lambda p: p.id, reverse=True)[:MAX_PROJECTS]:
-        pend = engine.pending_step(p.id) if p.status == "awaiting_approval" else None
-        projects.append({
-            "id": p.id, "title": p.title, "request": p.request, "status": p.status,
-            "status_vi": STATUS_VI.get(p.status, p.status), "mode": p.mode,
-            "waiting": _waiting(engine, p.id) if p.status == "awaiting_approval" else None,
-            "pending": {"step": pend[0], "kind": pend[1]} if pend else None,
-            "folder": p.folder})
+        projects.append(project_dict(engine, p))
 
-    sched = store.get_setting("schedule_enabled")
     return {
         "company": {"id": company.id, "name": company.name, "others": _others(engine)},
         "settings": {"default_mode": store.get_setting("default_mode") or "step",
-                     "schedule_enabled": (sched == "1") if sched in ("0", "1")
-                     else company.schedule.enabled},
+                     "schedule_enabled": schedule_enabled(company, store)},
         "counts": counts, "leader": leader, "workers": workers, "links": links,
         "projects": projects,
         "events": [{"ts": datetime.fromtimestamp(e.ts).strftime("%H:%M:%S"), "kind": e.kind,

@@ -1,6 +1,7 @@
 """Lịch chạy tự động: giờ yên tĩnh, đếm lượt đến hạn và vòng phục vụ."""
 from __future__ import annotations
 
+import threading
 import time as _time
 from datetime import datetime, time as dtime, timedelta
 
@@ -28,6 +29,14 @@ def in_quiet_hours(t: dtime, ranges: list[str]) -> bool:
         elif t >= a or t < b:  # qua đêm
             return True
     return False
+
+
+def schedule_enabled(company, store: Store) -> bool:
+    """Cài đặt `schedule_enabled` ("1"/"0") ghi đè company.yaml; chưa đặt thì theo yaml."""
+    v = store.get_setting("schedule_enabled")
+    if v in ("0", "1"):
+        return v == "1"
+    return bool(company.schedule.enabled)
 
 
 def due_runs(schedule: Schedule, last_run: datetime | None, now: datetime) -> int:
@@ -68,7 +77,11 @@ def _iteration(engine: Engine, store: Store) -> None:
     engine.resume_all()
     now = engine.clock()
     last = _last_run(store)
-    n = due_runs(engine.company.schedule, last, now)
+    sched = engine.company.schedule
+    if not schedule_enabled(engine.company, store):
+        n = 0
+    else:
+        n = due_runs(sched if sched.enabled else sched.model_copy(update={"enabled": True}), last, now)
     for _ in range(n):
         # ghi mốc trước khi chạy để lần sau không chạy lại nếu bị tắt máy giữa chừng
         store.add_event("schedule", f"Chạy theo lịch lúc {now:%H:%M}")
@@ -76,9 +89,20 @@ def _iteration(engine: Engine, store: Store) -> None:
         engine.advance(pid)
 
 
-def serve(engine: Engine, store: Store, poll_seconds: int = 60, once: bool = False) -> None:
+def _wait(poll_seconds: float, wake: threading.Event | None, stop: threading.Event | None) -> None:
+    if wake is not None:
+        wake.wait(poll_seconds)
+        wake.clear()
+    elif stop is not None:
+        stop.wait(poll_seconds)
+    else:
+        _time.sleep(poll_seconds)
+
+
+def serve(engine: Engine, store: Store, poll_seconds: int = 60, once: bool = False,
+          wake: threading.Event | None = None, stop: threading.Event | None = None) -> None:
     clear_busy(engine, store)
-    if _last_run(store) is None and engine.company.schedule.enabled:
+    if _last_run(store) is None and schedule_enabled(engine.company, store):
         # lần đầu: không chạy bù các giờ đã qua trước khi bật phục vụ
         store.add_event("schedule", "Bắt đầu phục vụ")
     last_err: str | None = None
@@ -92,8 +116,10 @@ def serve(engine: Engine, store: Store, poll_seconds: int = 60, once: bool = Fal
                 if msg != last_err:
                     store.add_event("error", msg)
                 last_err = msg
-            if once:
+            if once or (stop is not None and stop.is_set()):
                 return
-            _time.sleep(poll_seconds)
+            _wait(poll_seconds, wake, stop)
+            if stop is not None and stop.is_set():
+                return
     except KeyboardInterrupt:
         print("Đã dừng phục vụ.")
