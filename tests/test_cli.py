@@ -1,0 +1,86 @@
+import shutil
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+
+from congty import cli, notify
+from congty.plugins import clear_registry, register
+from congty.store import Store, WorkerState
+from test_engine import DEFAULT_OUTPUTS, FakeRunner, StubVideo, Clock
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture
+def cenv(tmp_path, monkeypatch):
+    monkeypatch.setattr(notify, "show_toast", lambda title, msg: None)
+    cdir = tmp_path / "companies" / "video_ai"
+    shutil.copytree(ROOT / "companies" / "video_ai", cdir)
+    shutil.copy(ROOT / "workers.yaml", tmp_path / "workers.yaml")
+    for d in DEFAULT_OUTPUTS:
+        p = cdir / "prompts" / f"{d}.md"
+        p.write_text(f"[[DEPT:{d}]]\n" + p.read_text(encoding="utf-8"), encoding="utf-8")
+    clear_registry()
+    register(StubVideo())
+    yield cdir
+    clear_registry()
+
+
+def run(cdir, *args, runner=None, clock=None):
+    return cli.main(["--company", str(cdir), *args], runner=runner or FakeRunner(), clock=clock)
+
+
+def test_cli_giao_and_trang_thai(cenv, capsys):
+    assert run(cenv, "giao", "truyện ma trường học", "--che-do", "auto") == 0
+    out = capsys.readouterr().out
+    assert "done" in out and "#1" in out
+    assert run(cenv, "trang-thai") == 0
+    out = capsys.readouterr().out
+    assert "rảnh tay" in out
+    assert "ước tính" in out
+    assert "(trưởng nhóm)" in out
+    assert "xong" in out
+
+
+def test_cli_status_busy_and_blocked(cenv, capsys):
+    run(cenv, "trang-thai")
+    capsys.readouterr()
+    store = Store(cenv / "congty.db")
+    store.save_worker_state(WorkerState("chatgpt1", [], datetime(2030, 1, 1, 9, 5).timestamp(), None))
+    store.close()
+    clock = Clock()
+    run(cenv, "trang-thai", clock=clock)
+    assert "hết hạn mức tới 09:05" in capsys.readouterr().out
+
+
+def test_cli_clears_stale_busy_on_startup(cenv, capsys):
+    run(cenv, "trang-thai")
+    store = Store(cenv / "congty.db")
+    store.save_worker_state(WorkerState("claude1", [], None, 99))
+    store.close()
+    run(cenv, "trang-thai")
+    out = capsys.readouterr().out
+    assert "đang làm" not in out
+    store = Store(cenv / "congty.db")
+    assert store.worker_state("claude1").busy_project is None
+    store.close()
+
+
+def test_cli_approve_and_drop(cenv, capsys):
+    assert run(cenv, "giao", "truyện ma", "--che-do", "step") == 0
+    assert "chờ duyệt" in capsys.readouterr().out
+    assert run(cenv, "duyet", "1", "--chon", "2") == 0
+    assert run(cenv, "bo", "1") == 0
+    assert run(cenv, "mo", "1") == 0
+    assert "du_an" in capsys.readouterr().out
+    assert run(cenv, "duyet", "99") == 1
+
+
+def test_cli_chay(cenv):
+    assert run(cenv, "chay") == 0
+
+
+def test_cli_bad_company_exit_2(tmp_path, capsys):
+    assert cli.main(["--company", str(tmp_path / "khong_co"), "trang-thai"], runner=FakeRunner()) == 2
+    assert capsys.readouterr().out.strip()

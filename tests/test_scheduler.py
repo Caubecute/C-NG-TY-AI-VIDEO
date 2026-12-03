@@ -1,0 +1,97 @@
+import time
+from datetime import datetime, time as dtime, timedelta
+
+from congty.config import Schedule
+from congty.scheduler import due_runs, in_quiet_hours, serve
+from congty.store import Store, WorkerState
+
+
+def test_quiet_hours_overnight():
+    assert in_quiet_hours(dtime(23, 30), ["22:00-07:00"])
+    assert in_quiet_hours(dtime(3, 0), ["22:00-07:00"])
+    assert not in_quiet_hours(dtime(12, 0), ["22:00-07:00"])
+    assert in_quiet_hours(dtime(13, 0), ["12:00-14:00"])
+    assert not in_quiet_hours(dtime(12, 0), [])
+
+
+def test_due_runs_counts_passed_times():
+    s = Schedule(enabled=True, times=["08:00", "20:00"])
+    last = datetime(2026, 12, 3, 7, 0)
+    assert due_runs(s, last, datetime(2026, 12, 3, 21, 0)) == 2
+    assert due_runs(s, last, datetime(2026, 12, 3, 9, 0)) == 1
+    assert due_runs(s, datetime(2026, 12, 3, 8, 30), datetime(2026, 12, 3, 21, 0)) == 1
+    assert due_runs(s, datetime(2026, 12, 2, 23, 0), datetime(2026, 12, 3, 9, 0)) == 1
+    assert due_runs(s, None, datetime(2026, 12, 3, 21, 0)) == 2
+    assert due_runs(Schedule(enabled=False, times=["08:00"]), last, datetime(2026, 12, 3, 21, 0)) == 0
+    q = Schedule(enabled=True, times=["08:00", "20:00"], quiet_hours=["20:30-22:00"])
+    assert due_runs(q, last, datetime(2026, 12, 3, 21, 0)) == 0
+
+
+class FakeEngine:
+    def __init__(self, schedule, now_dt, store):
+        class C:
+            pass
+        self.company = C()
+        self.company.schedule = schedule
+        self.company.id = "x"
+        self.workers = {}
+        self.clock = lambda: now_dt
+        self.store = store
+        self.started = []
+        self.resumed = 0
+
+    def resume_all(self):
+        self.resumed += 1
+
+    def start(self, request, mode, scheduled=False):
+        self.started.append((request, mode, scheduled))
+        return len(self.started)
+
+    def advance(self, pid):
+        return "done"
+
+
+def test_serve_once_runs_due_and_persists(tmp_path):
+    store = Store(tmp_path / "a.db")
+    now_dt = datetime.fromtimestamp(time.time())
+    # a time that has just passed today
+    t = (now_dt - timedelta(minutes=1))
+    if t.date() != now_dt.date():
+        t = now_dt
+    sched = Schedule(enabled=True, times=[f"{t:%H:%M}"])
+    store.add_event("schedule", "x")
+    ev_ts = store.events(1)[0].ts
+    eng = FakeEngine(sched, now_dt, store)
+    # last run was yesterday -> one due run
+    store._conn.execute("UPDATE events SET ts=?", (ev_ts - 86400,))
+    store._conn.commit()
+    serve(eng, store, once=True)
+    assert eng.resumed == 1
+    assert eng.started == [("Tự chọn đề tài", "auto", True)]
+    n = len([e for e in store.events(50) if e.kind == "schedule"])
+    assert n == 2
+    serve(eng, store, once=True)
+    assert len(eng.started) == 1  # not re-run
+    store.close()
+
+
+def test_serve_swallows_errors(tmp_path):
+    store = Store(tmp_path / "a.db")
+    eng = FakeEngine(Schedule(), datetime.now(), store)
+
+    def boom():
+        raise RuntimeError("hỏng")
+    eng.resume_all = boom
+    serve(eng, store, once=True)  # must not raise
+    assert any(e.kind == "error" for e in store.events(10))
+    store.close()
+
+
+def test_serve_clears_stale_busy(tmp_path):
+    store = Store(tmp_path / "a.db")
+    store.save_worker_state(WorkerState("w1", [], None, 5))
+    eng = FakeEngine(Schedule(), datetime.now(), store)
+    eng.workers = {"w1": object()}
+    serve(eng, store, once=True)
+    assert store.worker_state("w1").busy_project is None
+    store.close()
