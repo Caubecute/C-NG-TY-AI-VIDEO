@@ -109,12 +109,16 @@ def ret(feedback: str) -> dict:
 
 class StubVideo:
     name = "video"
+    done_message = "Video xong"
 
     def __init__(self):
         self.runs = 0
+        self.fail: str | None = None
 
     def run(self, ctx):
         self.runs += 1
+        if self.fail:
+            return ToolResult(False, [], self.fail)
         out = Path(ctx.project_folder) / "video"
         out.mkdir(exist_ok=True)
         (out / "ban_dai.mp4").write_bytes(b"fake")
@@ -213,24 +217,52 @@ def test_step_mode_pauses_for_idea_and_story(env):
     assert env.video.runs == 1
 
 
-def test_final_mode_pauses_before_video(env):
+def test_final_mode_reviews_finished_video(env):
     e = env.engine
     pid = e.start("Truyện ma", "final")
     assert e.advance(pid) == "awaiting_approval"
     assert env.store.step_status(pid, "video") == "awaiting_approval"
-    assert env.video.runs == 0
-    assert (folder(env, pid) / "dao_dien.json").is_file()
+    assert env.video.runs == 1  # video đã dựng xong trước khi chờ duyệt
+    assert (folder(env, pid) / "video" / "ban_dai.mp4").is_file()
+    assert "Video xong, chờ bạn duyệt: Ngôi nhà số 13: Lời nguyền!" in env.toasts
+    assert not any(t.startswith("Xong:") for t in env.toasts)
+    # chạy tiếp khi đang chờ duyệt: không dựng lại
+    assert e.advance(pid) == "awaiting_approval"
+    e.resume_all()
+    assert env.video.runs == 1
     e.approve(pid)
+    assert env.store.step_status(pid, "video") == "approved"
     assert e.advance(pid) == "done"
     assert env.video.runs == 1
+    assert "Xong: Ngôi nhà số 13: Lời nguyền!" in env.toasts
 
 
-def test_auto_scheduled_final_review_pauses_before_video(env):
+def test_final_mode_video_feedback_not_supported_and_drop(env):
+    e = env.engine
+    pid = e.start("Truyện ma", "final")
+    assert e.advance(pid) == "awaiting_approval"
+    with pytest.raises(ValueError) as exc:
+        e.approve(pid, feedback="làm lại video")
+    assert str(exc.value) == "Chưa hỗ trợ làm lại video theo góp ý; dùng `bo` rồi giao lại."
+    assert env.store.get_project(pid).status == "awaiting_approval"
+    e.reject(pid)
+    assert env.store.get_project(pid).status == "dropped"
+
+
+def test_final_mode_failed_video_is_error_not_review(env):
+    env.video.fail = "Kiểm tra kỹ thuật không đạt: Thiếu video phan_02.mp4"
+    pid = env.engine.start("Truyện ma", "final")
+    assert env.engine.advance(pid) == "error"
+    assert "phan_02.mp4" in env.store.get_project(pid).error
+
+
+def test_auto_scheduled_final_review_pauses_after_video(env):
     env.company.schedule.final_review = True
     e = env.engine
     pid = e.start("Truyện ma", "auto", scheduled=True)
     assert e.advance(pid) == "awaiting_approval"
     assert env.store.step_status(pid, "video") == "awaiting_approval"
+    assert env.video.runs == 1
 
 
 def test_return_then_accept_passes_feedback(env):

@@ -21,6 +21,7 @@ from .util import slugify
 MODES = ("step", "final", "auto")
 MAX_REPLACEMENTS = 2
 DONE_AI = ("accepted", "approved")
+TOOL_FEEDBACK_UNSUPPORTED = "Chưa hỗ trợ làm lại video theo góp ý; dùng `bo` rồi giao lại."
 MISSING_PARTS_APPROVE = ("kich_ban.md thiếu các phần ## Phần N — sửa tay rồi duyệt, "
                          "hoặc dùng --gop-y")
 
@@ -82,7 +83,7 @@ class Engine:
         step, kind = self._pending(pid, ctx)
         if feedback:
             if step.type != "ai":
-                raise ValueError(f"Bước {step.id} không nhận phản hồi; hãy duyệt hoặc hủy")
+                raise ValueError(TOOL_FEEDBACK_UNSUPPORTED)
             ctx["history"].setdefault(step.id, []).append(feedback)
             ctx["returns"][step.id] = 0  # góp ý của chủ dự án: đếm lại số lần trả về
             self.store.record_step(pid, step.id, "returned", self._attempt(ctx, step), None,
@@ -131,7 +132,7 @@ class Engine:
         """Chạy các bước chưa xong. True nếu cần chạy lại từ đầu quy trình."""
         for step in self.company.pipeline:
             status = self.store.step_status(pid, step.id)
-            finished = DONE_AI if step.type == "ai" else ("accepted",)
+            finished = DONE_AI  # công cụ: accepted (không cần duyệt) hoặc approved (đã duyệt)
             if status in finished:
                 continue
             p = self.store.get_project(pid)
@@ -164,9 +165,9 @@ class Engine:
     def _run_tool_step(self, p: Project, step: Step, status: str | None) -> None:
         folder = Path(p.folder)
         ctx = load_context(folder)
-        if status != "approved" and self._gate(p, step):
-            self._await(p, step, ctx, "gate",
-                        f"Cần bạn duyệt: bước {step.id} của \"{p.title or p.request}\"")
+        if status == "awaiting_approval":  # đã làm xong, đang chờ chủ dự án duyệt thành phẩm
+            self.store.set_project(p.id, status="awaiting_approval")
+            raise _Stop("awaiting_approval")
         try:
             plugin = get_plugin(step.plugin or "")
             result = plugin.run(ToolContext(
@@ -178,6 +179,11 @@ class Engine:
             self._fail(p.id, f"Bước {step.id} lỗi: {result.error}")
         ctx["last_stall"] = None  # đã tiến thêm một bước
         save_context(folder, ctx)
+        if self._gate(p, step):
+            # Chủ dự án duyệt thành phẩm (đã dựng xong), không duyệt trước khi dựng.
+            done = getattr(plugin, "done_message", None) or f"Bước {step.id} xong"
+            self._await(p, step, ctx, "review",
+                        f"{done}, chờ bạn duyệt: {p.title or p.request}")
         self.store.record_step(p.id, step.id, "accepted", 1, None, None, None)
         self._log(p.id, "engine", f"Bước {step.id} xong")
 

@@ -30,6 +30,7 @@ def clean_narration(md: str) -> str:
 
 class VideoPlugin:
     name = "video"
+    done_message = "Video xong"  # engine: "Video xong, chờ bạn duyệt: <tiêu đề>"
 
     def __init__(self, rng: random.Random | None = None) -> None:
         self._rng = rng

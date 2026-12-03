@@ -78,3 +78,7 @@ def test_plugin_produces_all_files(tmp_path, monkeypatch):
         assert (p / "video" / f"{n}.mp4").exists()
     assert not (p / "video" / "_tam").exists()
     assert len(r.files) == 3 and logs
+
+
+def test_done_message_for_final_review_toast():
+    assert VideoPlugin.done_message == "Video xong"
