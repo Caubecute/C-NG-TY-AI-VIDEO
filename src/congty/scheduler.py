@@ -59,6 +59,8 @@ def clear_busy(engine: Engine, store: Store) -> None:
         ws = store.worker_state(wid)
         if ws.busy_project is not None:
             ws.busy_project = None
+            ws.busy_label = None
+            ws.busy_since = None
             store.save_worker_state(ws)
 
 

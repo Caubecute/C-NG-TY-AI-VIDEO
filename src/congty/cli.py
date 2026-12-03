@@ -11,30 +11,10 @@ from .config import ConfigError, load_company, load_workers
 from .engine import Engine
 from .lock import EngineLock
 from .plugins import check_environment, load_builtin_plugins
-from .quota import usage
 from .runner import run_worker
 from .scheduler import clear_busy, serve
+from .snapshot import STATUS_VI, WAIT_VI, snapshot
 from .store import Store
-
-STATUS_VI = {"running": "đang chạy", "awaiting_approval": "chờ duyệt",
-             "waiting_quota": "chờ hạn mức", "error": "lỗi", "done": "xong",
-             "dropped": "đã bỏ"}
-
-
-WAIT_VI = {"y_tuong": "chờ chọn ý tưởng (dùng --chon)", "content": "chờ duyệt truyện",
-           "video": "chờ duyệt video"}
-
-
-def _waiting(engine: Engine, pid: int) -> str:
-    pend = engine.pending_step(pid)
-    if pend is None:
-        return "chờ duyệt"
-    step_id, kind = pend
-    label = WAIT_VI.get(step_id, f"chờ duyệt bước {step_id}")
-    if kind == "escalation":
-        label += f" - chưa đạt sau {engine.company.max_returns} lần, xem nhật ký"
-    return label
-
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="congty", description="Công ty AI làm video truyện tiếng Việt")
@@ -67,27 +47,18 @@ def _vi(status: str) -> str:
 
 
 def _print_status(engine: Engine, store: Store) -> None:
-    now = engine.clock()
-    ts = now.timestamp()
+    snap = snapshot(engine, store, engine.clock())
     print("Thợ AI:")
-    for wid, w in engine.workers.items():
-        ws = store.worker_state(wid)
-        if ws.busy_project is not None:
-            state = "đang làm"
-        elif ws.blocked_until is not None and ws.blocked_until > ts:
-            state = f"hết hạn mức tới {datetime.fromtimestamp(ws.blocked_until):%H:%M}"
-        else:
-            state = "rảnh tay"
-        u5, uw = usage(w, ws, ts)
-        lead = " (trưởng nhóm)" if wid == engine.company.leader else ""
-        print(f"  {wid} - {w.label}{lead}: {state}; 5 giờ: {u5:.0f}% · tuần: {uw:.0f}% (ước tính)")
+    for w in [snap["leader"], *snap["workers"]]:
+        lead = " (trưởng nhóm)" if w["id"] == snap["leader"]["id"] else ""
+        print(f"  {w['id']} - {w['label']}{lead}: {w['status_vi']}; "
+              f"5 giờ: {w['pct_5h']}% · tuần: {w['pct_week']}% (ước tính)")
     print("Dự án:")
-    projects = [p for p in store.list_projects() if p.company_id == engine.company.id]
-    if not projects:
+    if not snap["projects"]:
         print("  (chưa có)")
-    for p in projects:
-        state = _waiting(engine, p.id) if p.status == "awaiting_approval" else _vi(p.status)
-        print(f"  #{p.id} [{state}] {p.title or p.request} - {p.folder or '-'}")
+    for p in reversed(snap["projects"]):
+        state = p["waiting"] or p["status_vi"]
+        print(f"  #{p['id']} [{state}] {p['title'] or p['request']} - {p['folder'] or '-'}")
     print("Nhật ký gần đây:")
     for e in reversed(store.events(10)):
         print(f"  {datetime.fromtimestamp(e.ts):%d/%m %H:%M} [{e.kind}] {e.message}")

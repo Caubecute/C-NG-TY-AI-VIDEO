@@ -134,3 +134,15 @@ def test_serve_logs_same_error_once(tmp_path, monkeypatch):
     serve(eng, store, poll_seconds=0)
     assert len([e for e in store.events(50) if e.kind == "error"]) == 1
     store.close()
+
+
+def test_clear_busy_also_clears_label_and_since(tmp_path):
+    from congty.scheduler import clear_busy
+    store = Store(tmp_path / "a.db")
+    store.save_worker_state(WorkerState("w1", [], None, 5, "Phòng X: y", 123.0))
+    eng = FakeEngine(Schedule(), datetime.now(), store)
+    eng.workers = {"w1": object()}
+    clear_busy(eng, store)
+    ws = store.worker_state("w1")
+    assert (ws.busy_project, ws.busy_label, ws.busy_since) == (None, None, None)
+    store.close()
