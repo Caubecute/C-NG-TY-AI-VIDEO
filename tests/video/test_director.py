@@ -24,3 +24,8 @@ def test_wrapped_in_fence_and_empty_mood():
 
 def test_non_string_values():
     assert parse_direction('{"voice":3,"rate":5,"mood":null}', V) == Direction(V, "+0%", "bất kỳ")
+
+
+def test_rate_with_trailing_newline_rejected():
+    d = parse_direction('{"voice":"vi-VN-X","rate":"+5%\\n","mood":"vui"}', V)
+    assert d == Direction("vi-VN-X", "+0%", "vui")

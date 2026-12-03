@@ -26,7 +26,7 @@ def parse_direction(text: str, default_voice: str) -> Direction:
     if not isinstance(voice, str) or not voice.startswith("vi-VN-"):
         voice = default_voice
     rate = data.get("rate")
-    if not isinstance(rate, str) or not _RATE_RE.match(rate):
+    if not isinstance(rate, str) or not _RATE_RE.fullmatch(rate):
         rate = DEFAULT_RATE
     mood = data.get("mood")
     mood = mood.strip().lower() if isinstance(mood, str) else ""
