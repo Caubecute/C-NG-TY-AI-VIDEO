@@ -89,14 +89,29 @@ def _iteration(engine: Engine, store: Store) -> None:
         engine.advance(pid)
 
 
+WAIT_SLICE = 1.0  # giây
+
+
 def _wait(poll_seconds: float, wake: threading.Event | None, stop: threading.Event | None) -> None:
-    if wake is not None:
-        wake.wait(poll_seconds)
-        wake.clear()
-    elif stop is not None:
-        stop.wait(poll_seconds)
-    else:
-        _time.sleep(poll_seconds)
+    """Chờ tối đa poll_seconds, theo từng lát ≤ 1 s: trên Windows trước Python 3.14,
+    Event.wait dài không ngắt được bằng Ctrl+C. Thoát sớm khi có `wake` hoặc `stop`."""
+    end = _time.monotonic() + poll_seconds
+    try:
+        while True:
+            if stop is not None and stop.is_set():
+                return
+            step = min(WAIT_SLICE, max(0.0, end - _time.monotonic()))
+            ev = wake if wake is not None else stop
+            if ev is not None:
+                if ev.wait(step):
+                    return
+            else:
+                _time.sleep(step)
+            if _time.monotonic() >= end:
+                return
+    finally:
+        if wake is not None:
+            wake.clear()
 
 
 def serve(engine: Engine, store: Store, poll_seconds: int = 60, once: bool = False,

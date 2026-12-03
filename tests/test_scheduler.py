@@ -246,3 +246,54 @@ def test_serve_disabled_startup_reseeds_when_last_event_is_old(tmp_path):
 
 def _last_ts(store):
     return store.last_event("schedule").ts
+
+
+class _FakeClockEvent:
+    """Event giả: wait(t) không ngủ thật mà đẩy đồng hồ giả lên t giây."""
+
+    def __init__(self, clock):
+        self.clock = clock
+        self.waits = []
+        self._set = False
+
+    def wait(self, timeout=None):
+        self.waits.append(timeout)
+        self.clock[0] += timeout
+        return self._set
+
+    def is_set(self):
+        return self._set
+
+    def set(self):
+        self._set = True
+
+    def clear(self):
+        self._set = False
+
+
+def test_wait_in_short_slices_respecting_poll_seconds(monkeypatch):
+    """Windows trước 3.14: Event.wait dài không ngắt được bằng Ctrl+C → chờ từng lát ≤ 1 s."""
+    from congty import scheduler
+    clock = [1000.0]
+    monkeypatch.setattr(scheduler._time, "monotonic", lambda: clock[0])
+    wake = _FakeClockEvent(clock)
+    scheduler._wait(2.5, wake, None)
+    assert all(0 < t <= 1 for t in wake.waits)
+    assert abs(sum(wake.waits) - 2.5) < 1e-9
+    stop = _FakeClockEvent(clock)
+    scheduler._wait(3, None, stop)
+    assert all(0 < t <= 1 for t in stop.waits) and abs(sum(stop.waits) - 3) < 1e-9
+
+
+def test_wait_returns_soon_after_wake_or_stop():
+    import threading
+    from congty import scheduler
+    wake, stop = threading.Event(), threading.Event()
+    threading.Timer(0.2, wake.set).start()
+    t0 = time.monotonic()
+    scheduler._wait(30, wake, stop)
+    assert time.monotonic() - t0 < 1.2 and not wake.is_set()
+    threading.Timer(0.2, stop.set).start()
+    t0 = time.monotonic()
+    scheduler._wait(30, wake, stop)  # dừng (Ctrl+C/stop) cũng thoát trong ~1 s
+    assert time.monotonic() - t0 < 1.5
