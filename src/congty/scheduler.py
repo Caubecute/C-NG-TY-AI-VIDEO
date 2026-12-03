@@ -1,6 +1,7 @@
 """Lịch chạy tự động: giờ yên tĩnh, đếm lượt đến hạn và vòng phục vụ."""
 from __future__ import annotations
 
+import importlib
 import threading
 import time as _time
 from datetime import datetime, time as dtime, timedelta
@@ -92,13 +93,23 @@ def _iteration(engine: Engine, store: Store) -> None:
         engine.advance(pid)
 
 
-def _load_uploaders() -> dict:
-    """Bộ tải lên thật theo nền tảng (Task 6); chưa có thì rỗng (bài giữ chờ)."""
+UPLOADERS_MODULE = "congty.posting.uploaders"
+
+
+def _load_uploaders(store: Store) -> dict:
+    """Bộ tải lên thật theo nền tảng. Chưa có mô-đun → rỗng (bài giữ chờ); mô-đun có nhưng
+    hỏng (thiếu thư viện, lỗi cú pháp, thiếu REGISTRY) → ghi lỗi rõ ràng, cũng dùng rỗng."""
     try:
-        from .posting.uploaders import REGISTRY  # type: ignore[attr-defined]
-    except ImportError:
-        return {}
-    return dict(REGISTRY)
+        mod = importlib.import_module(UPLOADERS_MODULE)
+        return dict(mod.REGISTRY)
+    except ModuleNotFoundError as exc:
+        if exc.name == UPLOADERS_MODULE:
+            return {}
+        err: Exception = exc
+    except Exception as exc:  # noqa: BLE001 - lỗi trong mô-đun bộ tải lên
+        err = exc
+    store.add_event("error", f"Không nạp được bộ tải lên: {type(err).__name__}: {err}")
+    return {}
 
 
 def _post_iteration(engine: Engine, store: Store, secrets: SecretsStore | None,
@@ -150,7 +161,7 @@ def serve(engine: Engine, store: Store, poll_seconds: int = 60, once: bool = Fal
         except ValueError as exc:
             store.add_event("error", f"Không đăng bài được: {exc}")
     if uploaders is None:
-        uploaders = _load_uploaders()
+        uploaders = _load_uploaders(store)
     last = _last_run(store)
     today = engine.clock().date()
     # Mốc nền: không chạy bù các giờ đã qua. Khi lịch đang tắt, mọi mốc cũ đều vô nghĩa, nên

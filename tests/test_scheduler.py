@@ -356,7 +356,7 @@ def test_serve_without_uploaders_keeps_posts_waiting(tmp_path, monkeypatch):
     ob._NO_UPLOADER_LOGGED.clear()
     now_dt = datetime(2026, 12, 3, 12, 0)
     store, secrets, ids = _posting_setup(tmp_path, now_dt.timestamp())
-    monkeypatch.setattr("congty.scheduler._load_uploaders", lambda: {})
+    monkeypatch.setattr("congty.scheduler._load_uploaders", lambda store: {})
     eng = FakeEngine(Schedule(), now_dt, store)
     serve(eng, store, once=True, secrets=secrets)
     assert all(get_post(store, i).status == "cho" for i in ids)
@@ -375,4 +375,37 @@ def test_serve_posting_error_does_not_stop_schedule(tmp_path, monkeypatch):
     serve(eng, store, once=True, uploaders={})
     assert eng.resumed == 1
     assert any("hỏng đăng" in e.message for e in store.events(10) if e.kind == "error")
+    store.close()
+
+
+def test_load_uploaders_missing_vs_broken(tmp_path, monkeypatch):
+    import types
+
+    import congty.scheduler as sch
+
+    store = Store(tmp_path / "a.db")
+
+    def missing(name):
+        raise ModuleNotFoundError(f"No module named '{name}'", name=name)
+    monkeypatch.setattr(sch.importlib, "import_module", missing)
+    assert sch._load_uploaders(store) == {}
+    assert not any(e.kind == "error" for e in store.events(10))
+
+    def dep_missing(name):
+        raise ModuleNotFoundError("No module named 'khongco'", name="khongco")
+    monkeypatch.setattr(sch.importlib, "import_module", dep_missing)
+    assert sch._load_uploaders(store) == {}
+    errs = [e.message for e in store.events(10) if e.kind == "error"]
+    assert len(errs) == 1 and "khongco" in errs[0]
+
+    monkeypatch.setattr(sch.importlib, "import_module", lambda name: types.ModuleType(name))
+    assert sch._load_uploaders(store) == {}
+    errs = [e.message for e in store.events(10) if e.kind == "error"]
+    assert len(errs) == 2 and "REGISTRY" in errs[0]
+
+    up = object()
+    mod = types.ModuleType("u")
+    mod.REGISTRY = {"youtube": up}
+    monkeypatch.setattr(sch.importlib, "import_module", lambda name: mod)
+    assert sch._load_uploaders(store) == {"youtube": up}
     store.close()

@@ -104,7 +104,7 @@ _PLATFORM_WORDS = {
     "facebook": ("facebook", "reels", "fb"),
     "instagram": ("instagram", "reels", "ig"),
 }
-_HEAD_RE = re.compile(r"^#{1,6}\s*(.*?)\s*#*\s*$")
+_HEAD_RE = re.compile(r"^#{1,6}\s+(.*?)\s*#*\s*$")  # "#truyenma" không phải tiêu đề
 _FIELD_RE = re.compile(r"^(?:[-*+]\s*)?(?:\*\*)?([^:：\n]{1,60}?)(?:\*\*)?\s*[:：]\s*(.*)$")
 
 
@@ -146,7 +146,7 @@ def parse_dang_bai(text: str) -> dict:
         m = _FIELD_RE.match(line)
         kind = _field_kind(m.group(1)) if m else None
         if m and kind:
-            value = m.group(2).strip()
+            value = re.sub(r"^\*\*\s*", "", m.group(2).strip())  # "**Tiêu đề:** X"
             if value:
                 put(_platforms_in(m.group(1)) or section, kind, value)
             continue
@@ -300,7 +300,7 @@ def install_auto_post(engine, store: Store) -> None:
     """Gắn hook: dự án xong → xếp hàng cho các tài khoản bật tự đăng."""
 
     def hook(pid: int) -> None:
-        ids = [a.id for a in _acc.list_accounts(store) if a.auto_post]
+        ids = [a.id for a in _acc.list_accounts(store) if a.auto_post and a.status == "ok"]
         if ids:
             enqueue_project(pid, ids, store, engine.clock().timestamp(), spacing_hours(store))
 
@@ -309,17 +309,20 @@ def install_auto_post(engine, store: Store) -> None:
 
 # ------------------------------------------------------------------ đến hạn & giãn cách
 def due_posts(store: Store, now: float) -> list[Post]:
-    """Bài `cho` đến hạn của tài khoản đang ổn; tối đa một bài / tài khoản (bài sớm nhất)."""
+    """Tối đa một bài / tài khoản đang ổn: bài `cho` sớm nhất (scheduled_at, id) của tài khoản,
+    và chỉ khi chính bài đó đến hạn. Bài sớm nhất đang chờ thử lại thì tài khoản đó chờ theo
+    (Phần sau không được đăng trước Phần trước)."""
     rows = store._conn.execute(
         "SELECT p.* FROM posts p JOIN accounts a ON a.id = p.account_id"
-        " WHERE p.status='cho' AND p.scheduled_at <= ? AND a.status='ok'"
-        " AND (p.next_try_at IS NULL OR p.next_try_at <= ?)"
-        " ORDER BY p.scheduled_at, p.id", (now, now)).fetchall()
+        " WHERE p.status='cho' AND a.status='ok'"
+        " ORDER BY p.scheduled_at, p.id").fetchall()
     seen: set[int] = set()
     out = []
     for r in rows:
-        if r["account_id"] not in seen:
-            seen.add(r["account_id"])
+        if r["account_id"] in seen:
+            continue
+        seen.add(r["account_id"])
+        if r["scheduled_at"] <= now and (r["next_try_at"] is None or r["next_try_at"] <= now):
             out.append(_post(r))
     return out
 
@@ -387,42 +390,63 @@ def process_due(store: Store, secrets: SecretsStore, uploaders: dict[str, Upload
     log = log or _logger(store)
     settings = uploader_settings(store)
     for post in due_posts(store, now):
-        upload = uploaders.get(post.platform)
-        name = oauth.NAMES.get(post.platform, post.platform)
-        if upload is None:
-            if post.platform not in _NO_UPLOADER_LOGGED:
-                _NO_UPLOADER_LOGGED.add(post.platform)
-                log("post", f"Chưa có bộ tải lên cho {name}")
-            continue
-        account = _acc.get_account(store, post.account_id)
-        if account is None or account.status != "ok":
-            continue
         try:
-            folder = store.get_project(post.project_id).folder
-        except KeyError:
-            folder = None
-        path = Path(folder) / post.file if folder else None
-        if path is None or not path.is_file():
-            msg = f"Không tìm thấy tệp video {Path(post.file).name} của dự án #{post.project_id}"
-            if _set(store, post.id, "cho", status="loi", error=msg, next_try_at=None):
-                log("error", f"Đăng lỗi ({_label(post, account)}): {msg}", post.project_id,
-                    toast=True)
-            continue
-        if not _set(store, post.id, "cho", status="dang_tai"):
-            continue  # vừa bị hủy / đổi trạng thái
-        try:
-            token = oauth.access_token(account.id, store, secrets)
-            res = upload(post, account, token, path, settings)
-        except PlatformError as exc:
-            _failed(store, post, account, exc.message, exc.permanent, now, log)
-            continue
-        except Exception as exc:  # noqa: BLE001 - lỗi bất ngờ: coi như tạm thời
-            _failed(store, post, account, f"{type(exc).__name__}: {exc}"[:300], False, now, log)
-            continue
-        _set(store, post.id, "dang_tai", status="da_dang", remote_id=str(res.remote_id),
-             url=res.url, error=None, next_try_at=None)
-        log("post", f"Đã đăng {_label(post, account)}" + (f": {res.url}" if res.url else ""),
-            post.project_id)
+            _process_one(store, secrets, uploaders, post, settings, now, log)
+        except Exception as exc:  # noqa: BLE001 - một bài hỏng không chặn các bài khác
+            try:
+                # không rõ đã đăng chưa: không tự đăng lại (tránh trùng), chủ dự án kiểm tra
+                if _set(store, post.id, "dang_tai", status="loi", error=RECOVER_MESSAGE,
+                        next_try_at=None):
+                    log("error", f"Đăng lỗi bất ngờ ({type(exc).__name__}: {exc}"[:300]
+                        + f"). {RECOVER_MESSAGE}.", post.project_id, toast=True)
+                else:
+                    log("error", f"Lỗi khi xử lý bài #{post.id}: {type(exc).__name__}: {exc}"
+                        [:300], post.project_id)
+            except Exception:  # noqa: BLE001 - CSDL bận: để lần khởi động sau khôi phục
+                pass
+
+
+def _process_one(store: Store, secrets: SecretsStore, uploaders: dict[str, Uploader],
+                 post: Post, settings: dict, now: float, log) -> None:
+    upload = uploaders.get(post.platform)
+    if upload is None:
+        if post.platform not in _NO_UPLOADER_LOGGED:
+            _NO_UPLOADER_LOGGED.add(post.platform)
+            log("post", f"Chưa có bộ tải lên cho {oauth.NAMES.get(post.platform, post.platform)}")
+        return
+    account = _acc.get_account(store, post.account_id)
+    if account is None or account.status != "ok":
+        return
+    try:
+        folder = store.get_project(post.project_id).folder
+    except KeyError:
+        folder = None
+    path = Path(folder) / post.file if folder else None
+    if path is None or not path.is_file():
+        msg = f"Không tìm thấy tệp video {Path(post.file).name} của dự án #{post.project_id}"
+        if _set(store, post.id, "cho", status="loi", error=msg, next_try_at=None):
+            log("error", f"Đăng lỗi ({_label(post, account)}): {msg}", post.project_id,
+                toast=True)
+        return
+    if not _set(store, post.id, "cho", status="dang_tai"):
+        return  # vừa bị hủy / đổi trạng thái
+    try:
+        token = oauth.access_token(account.id, store, secrets)
+        res = upload(post, account, token, path, settings)
+    except PlatformError as exc:
+        _failed(store, post, account, exc.message, exc.permanent, now, log)
+        return
+    except Exception as exc:  # noqa: BLE001 - lỗi bất ngờ khi tải: coi như tạm thời
+        _failed(store, post, account, f"{type(exc).__name__}: {exc}"[:300], False, now, log)
+        return
+    # Từ đây nền tảng có thể đã nhận video: lỗi nào cũng để process_due chuyển sang `loi`
+    # với RECOVER_MESSAGE (không tự đăng lại).
+    if getattr(res, "remote_id", None) is None:
+        raise TypeError("bộ tải lên không trả kết quả hợp lệ")
+    _set(store, post.id, "dang_tai", status="da_dang", remote_id=str(res.remote_id),
+         url=getattr(res, "url", None), error=None, next_try_at=None)
+    log("post", f"Đã đăng {_label(post, account)}" + (f": {res.url}" if res.url else ""),
+        post.project_id)
 
 
 def _failed(store: Store, post: Post, account: _acc.Account, message: str, permanent: bool,

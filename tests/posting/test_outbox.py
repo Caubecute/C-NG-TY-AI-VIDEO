@@ -527,3 +527,57 @@ def test_routes(env):
     finally:
         server.shutdown()
         server.server_close()
+
+
+# ---------------------------------------------------------------- sửa sau review
+def test_auto_post_skips_accounts_needing_relogin(env):
+    ok = acc.upsert_account(env.store, "youtube", "UC1", "Kênh A")
+    bad = acc.upsert_account(env.store, "youtube", "UC2", "Kênh B")
+    for a in (ok, bad):
+        acc.set_auto_post(env.store, a.id, True)
+    acc.set_status(env.store, bad.id, "can_dang_nhap_lai")
+    outbox.install_auto_post(env.engine, env.store)
+    pid = env.engine.start("Truyện", "auto")
+    assert env.engine.advance(pid) == "done"
+    assert {p.account_id for p in list_posts(env.store)} == {ok.id}
+
+
+def test_later_part_waits_while_earlier_in_backoff(st, secrets):
+    pid = make_project(st, st.tmp, parts=2, long=False)
+    tt = account(st, "tiktok")
+    give_token(secrets, tt)
+    p1, p2 = enqueue_project(pid, [tt.id], st, T0, 0.01)  # Phần 2 lúc T0+36 s
+    up = Uploader(lambda post: PlatformError("Lỗi mạng", False, None)
+                  if post.id == p1 else UploadResult("r", None))
+    process_due(st, secrets, {"tiktok": up}, T0)
+    assert get_post(st, p1).next_try_at == T0 + 300
+    # Phần 2 đã tới giờ nhưng Phần 1 còn chờ thử lại → không đăng Phần 2 trước
+    assert due_posts(st, T0 + 100) == []
+    process_due(st, secrets, {"tiktok": up}, T0 + 100)
+    assert [c[0].id for c in up.calls] == [p1]
+    assert get_post(st, p2).status == "cho"
+    process_due(st, secrets, {"tiktok": up}, T0 + 300)  # tới giờ thử lại: lại là Phần 1
+    assert [c[0].id for c in up.calls] == [p1, p1]
+    assert get_post(st, p2).status == "cho"
+
+
+def test_unexpected_failure_after_dang_tai_goes_loi_and_others_continue(st, secrets):
+    pid = make_project(st, st.tmp, parts=1, long=False)
+    yt, tt = account(st, "youtube"), account(st, "tiktok")
+    give_token(secrets, yt)
+    give_token(secrets, tt)
+    enqueue_project(pid, [yt.id, tt.id], st, T0, 3)
+    broken = Uploader(lambda post: None)  # kết quả hỏng: không rõ đã đăng chưa
+    process_due(st, secrets, {"youtube": broken, "tiktok": Uploader()}, T0)
+    y, t = posts_of(st, yt.id)[0], posts_of(st, tt.id)[0]
+    assert (y.status, y.error) == ("loi", RECOVER_MESSAGE)
+    assert t.status == "da_dang"
+
+
+def test_dang_bai_hashtag_line_and_bold_keys():
+    from congty.posting.outbox import parse_dang_bai
+    info = parse_dang_bai("## Đăng bài\n**Tiêu đề YouTube:** Tựa đậm\n"
+                          "- **Caption:** Chú thích\n#truyenma #kinhdi\n")
+    assert info["youtube"]["title"] == "Tựa đậm"
+    assert info["general"]["caption"] == "Chú thích"
+    assert info["general"]["hashtags"] == "#truyenma #kinhdi"
