@@ -1,0 +1,24 @@
+"""CLI giả cho test runner. Hành vi theo biến môi trường FAKE_MODE."""
+import os
+import sys
+import time
+
+sys.stdin.reconfigure(encoding="utf-8")
+sys.stdout.reconfigure(encoding="utf-8")
+sys.stderr.reconfigure(encoding="utf-8")
+
+mode = os.environ.get("FAKE_MODE", "echo")
+data = sys.stdin.read()
+
+if mode == "echo":
+    print("OUT: " + data.splitlines()[0] if data else "OUT: ")
+elif mode == "limit":
+    print("usage limit reached, try again at 23:59")
+    sys.exit(1)
+elif mode == "fail":
+    print("boom", file=sys.stderr)
+    sys.exit(2)
+elif mode == "quota_ok":
+    print("Truyện về quota và rate limit của làng.")
+elif mode == "hang":
+    time.sleep(30)
