@@ -31,6 +31,23 @@ def probe_duration(path: Path) -> float:
         raise RuntimeError(f"Không đọc được thời lượng của {path}") from None
 
 
+def probe_video(path: Path) -> tuple[int, int, float]:
+    """(rộng, cao, thời lượng giây) của luồng hình đầu tiên."""
+    r = _run(
+        ["ffprobe", "-v", "error", "-select_streams", "v:0",
+         "-show_entries", "stream=width,height:format=duration",
+         "-of", "default=noprint_wrappers=1", str(path)],
+        60,
+    )
+    if r.returncode != 0:
+        raise RuntimeError(f"ffprobe lỗi với {path}: {r.stderr[-800:]}")
+    info = dict(line.split("=", 1) for line in r.stdout.splitlines() if "=" in line)
+    try:
+        return int(info["width"]), int(info["height"]), float(info["duration"])
+    except (KeyError, ValueError):
+        raise RuntimeError(f"Không đọc được thông tin video {path}") from None
+
+
 def _escape_filter_path(path: Path) -> str:
     s = str(path).replace("\\", "/").replace(":", r"\:")
     return f"'{s}'" if " " in s else s

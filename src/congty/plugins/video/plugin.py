@@ -7,6 +7,7 @@ import shutil
 from pathlib import Path
 
 from congty.plugins import ToolContext, ToolResult
+from congty.plugins.video.check import check_outputs
 from congty.plugins.video.director import Direction, parse_direction
 from congty.plugins.video.gameplay import pick_clip
 from congty.plugins.video.render import render
@@ -82,4 +83,9 @@ class VideoPlugin:
             files.append(out)
 
         shutil.rmtree(tam, ignore_errors=True)
+        problems = check_outputs(folder)
+        if problems:
+            return ToolResult(ok=False, files=files,
+                              error="Kiểm tra kỹ thuật không đạt: " + "; ".join(problems))
+        ctx.log("Kiểm tra kỹ thuật: đạt")
         return ToolResult(ok=True, files=files)
