@@ -4,3 +4,8 @@ __pycache__/
 .pytest_cache/
 *.db
 congty.lock
+# dữ liệu riêng của chủ dự án (nhạc nền, clip gameplay): không đưa lên git
+companies/video_ai/nhac/*
+!companies/video_ai/nhac/.gitkeep
+companies/video_ai/gameplay/*
+!companies/video_ai/gameplay/.gitkeep
