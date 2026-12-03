@@ -79,6 +79,7 @@ select {
 .nut.chinh:hover { background: #2760c2; }
 .nut.xanh { background: var(--xanh); border-color: var(--xanh); color: #fff; font-weight: 600; }
 .nut.nguy { color: var(--do); border-color: #f1c4c4; }
+.nut.nguy.dang-hoi { background: var(--do); color: #fff; border-color: var(--do); }
 .nut.nho { padding: 3px 9px; font-size: 13px; }
 
 /* ---------------------------------------------------------------- thông báo */

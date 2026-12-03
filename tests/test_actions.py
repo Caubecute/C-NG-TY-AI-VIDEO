@@ -154,3 +154,11 @@ def test_chi_tiet_missing_folder(env, tmp_path):
     assert d["story"] is None and d["dang_bai"] is None
     env.store.set_project(pid, folder=None)
     assert act.chi_tiet(pid)["files"] == []
+
+
+def test_bo_error_project_directly(env):
+    act = Actions(env.engine, env.store)
+    pid = act.giao("a", "step")["pid"]
+    env.store.set_project(pid, status="error", error="hỏng")
+    assert act.bo(pid) == {"ok": True}
+    assert env.store.get_project(pid).status == "dropped"

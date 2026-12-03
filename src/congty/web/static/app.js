@@ -39,6 +39,29 @@ function button(text, cls, onClick) {
   return b;
 }
 
+/** Nút nguy hiểm không dùng hộp thoại trình duyệt: bấm lần đầu chỉ đổi chữ thành
+ *  "Bấm lần nữa để bỏ"; bấm lần hai trong 3 giây mới làm; quá 3 giây thì trở lại như cũ. */
+function confirmButton(text, cls, onConfirm) {
+  let timer = null;
+  const b = button(text, cls, () => {
+    if (timer !== null) {
+      disarm();
+      onConfirm();
+      return;
+    }
+    b.textContent = "Bấm lần nữa để bỏ";
+    b.classList.add("dang-hoi");
+    timer = setTimeout(disarm, 3000);
+  });
+  function disarm() {
+    if (timer !== null) clearTimeout(timer);
+    timer = null;
+    b.textContent = text;
+    b.classList.remove("dang-hoi");
+  }
+  return b;
+}
+
 function shorten(text, max) {
   const s = String(text || "");
   return s.length > max ? s.slice(0, max - 1) + "…" : s;
@@ -433,12 +456,11 @@ function approvalButtons(p, card, step, d) {
     }));
   }
   row.append(button("Chi tiết", null, () => openDetail(p.id)),
-    button("Bỏ", "nguy", () => dropProject(card, p)));
+    confirmButton("Bỏ", "nguy", () => dropProject(card, p)));
   return row;
 }
 
 function dropProject(scope, p) {
-  if (!window.confirm("Bỏ dự án #" + p.id + "? Dự án sẽ dừng hẳn.")) return;
   act(scope, "/api/bo", { pid: p.id });
 }
 
@@ -466,7 +488,10 @@ function projectRow(p) {
   const btns = el("div", "du-an-nut");
   btns.append(button("Chi tiết", "nho", () => openDetail(p.id)));
   if (p.folder) btns.append(button("Mở thư mục", "nho", () => openFolder(row, p.id)));
-  if (p.status === "error") btns.append(button("Thử lại", "nho xanh", () => act(row, "/api/thu-lai", { pid: p.id })));
+  if (p.status === "error") {
+    btns.append(button("Thử lại", "nho xanh", () => act(row, "/api/thu-lai", { pid: p.id })),
+      confirmButton("Bỏ", "nho nguy", () => dropProject(row, p)));
+  }
   row.append(el("span", "du-an-so", "#" + p.id), el("span", "nhan-tt tt-" + p.status, p.status_vi), name, btns);
   return row;
 }

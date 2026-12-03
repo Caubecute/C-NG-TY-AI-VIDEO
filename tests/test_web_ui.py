@@ -176,3 +176,51 @@ def test_new_task_modal_and_detail_panel(ui):
     assert ui.store.get_setting("default_mode") == "final"
     # chỉ chấp nhận dòng 400 do yêu cầu trống ở trên (trình duyệt tự ghi), không lỗi JS
     assert [e for e in ui.errors if "status of 400" not in e] == []
+
+
+def test_error_project_can_be_dropped_with_second_click(ui):
+    """Dự án lỗi có nút Bỏ; không dùng hộp thoại trình duyệt: bấm lần hai trong 3 s mới bỏ."""
+    page = ui.page
+    dialogs = []
+    page.on("dialog", lambda d: (dialogs.append(d.message), d.dismiss()))
+    bad = ui.engine.start("Truyện lỗi", "auto")
+    ui.store.set_project(bad, status="error", error="hỏng")
+    page.goto(ui.url)
+    row = page.locator(".du-an-dong", has_text=f"#{bad}")
+    btn = row.get_by_role("button", name="Bỏ", exact=True)
+    sync_api.expect(btn).to_have_count(1, timeout=5000)
+    # dự án không lỗi (đang chờ duyệt) không có nút Bỏ trên dòng dự án
+    other = page.locator(".du-an-dong", has_text=f"#{ui.pid}")
+    assert other.get_by_role("button", name="Bỏ", exact=True).count() == 0
+
+    posts = []
+    page.on("request", lambda r: posts.append(r.url) if r.url.endswith("/api/bo") else None)
+    btn.click()
+    armed = row.get_by_role("button", name="Bấm lần nữa để bỏ")
+    sync_api.expect(armed).to_have_count(1)
+    page.wait_for_timeout(300)
+    assert posts == [] and ui.store.get_project(bad).status == "error"
+    # quá 3 s thì trở lại như cũ
+    sync_api.expect(row.get_by_role("button", name="Bỏ", exact=True)).to_have_count(1,
+                                                                                  timeout=4500)
+    assert posts == []
+    row.get_by_role("button", name="Bỏ", exact=True).click()
+    with page.expect_response(lambda r: r.url.endswith("/api/bo")) as resp:
+        row.get_by_role("button", name="Bấm lần nữa để bỏ").click()
+    assert resp.value.status == 200
+    assert ui.store.get_project(bad).status == "dropped"
+    sync_api.expect(page.locator(".du-an-dong", has_text=f"#{bad}")
+                    .locator(".tt-dropped")).to_have_count(1, timeout=5000)
+
+    # thẻ chờ duyệt: Bỏ cũng theo kiểu bấm hai lần, không hộp thoại
+    card = page.locator("#cho-duyet")
+    sync_api.expect(card).to_be_visible()
+    card.get_by_role("button", name="Bỏ", exact=True).click()
+    sync_api.expect(card.get_by_role("button", name="Bấm lần nữa để bỏ")).to_have_count(1)
+    assert ui.store.get_project(ui.pid).status == "awaiting_approval"
+    with page.expect_response(lambda r: r.url.endswith("/api/bo")):
+        card.get_by_role("button", name="Bấm lần nữa để bỏ").click()
+    assert ui.store.get_project(ui.pid).status == "dropped"
+    assert dialogs == []
+    assert ui.errors == []
+    assert "confirm(" not in (ROOT / "src/congty/web/static/app.js").read_text(encoding="utf-8")
