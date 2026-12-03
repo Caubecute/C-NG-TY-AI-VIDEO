@@ -20,5 +20,9 @@ elif mode == "fail":
     sys.exit(2)
 elif mode == "quota_ok":
     print("Truyện về quota và rate limit của làng.")
+elif mode == "hang_child":
+    import subprocess
+    subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    time.sleep(30)
 elif mode == "hang":
     time.sleep(30)

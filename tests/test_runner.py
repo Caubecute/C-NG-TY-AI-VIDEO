@@ -56,3 +56,14 @@ def test_success_with_quota_words_in_stdout_is_not_limit(tmp_path):
     r = run_worker(make_worker("quota_ok"), "hi", tmp_path)
     assert r.ok and r.limit_until is None
     assert "quota" in r.output
+
+
+def test_hang_with_grandchild_killed_fast(tmp_path):
+    r = run_worker(make_worker("hang_child", timeout_seconds=1), "hi", tmp_path)
+    assert r.error == "timeout 1s"
+    assert r.duration < 5
+
+
+def test_missing_workdir(tmp_path):
+    r = run_worker(make_worker("echo"), "hi", tmp_path / "khong_co")
+    assert not r.ok and r.error.startswith("Không tìm thấy thư mục làm việc")

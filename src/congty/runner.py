@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -30,6 +31,21 @@ class Runner(Protocol):
     def __call__(self, worker: Worker, prompt: str, workdir: Path) -> RunResult: ...
 
 
+def _kill_tree(proc: subprocess.Popen) -> None:
+    try:
+        if sys.platform == "win32":
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                           capture_output=True, creationflags=_CREATE_NO_WINDOW)
+        else:
+            os.killpg(proc.pid, signal.SIGKILL)
+    except Exception:
+        pass
+    try:
+        proc.kill()
+    except Exception:
+        pass
+
+
 def run_worker(worker: Worker, prompt: str, workdir: Path,
                now: Callable[[], datetime] = datetime.now) -> RunResult:
     start = time.monotonic()
@@ -43,27 +59,42 @@ def run_worker(worker: Worker, prompt: str, workdir: Path,
     if resolved is None:
         return RunResult(False, "", None, f"Không tìm thấy lệnh {command[0]}", elapsed())
     command[0] = resolved
-    flags = _CREATE_NO_WINDOW if sys.platform == "win32" else 0
+    if not Path(workdir).is_dir():
+        return RunResult(False, "", None, f"Không tìm thấy thư mục làm việc {workdir}", elapsed())
+    win = sys.platform == "win32"
     try:
-        proc = subprocess.run(
-            command, input=prompt, cwd=workdir, env=env, capture_output=True,
-            text=True, encoding="utf-8", errors="replace",
-            timeout=worker.timeout_seconds, creationflags=flags,
+        proc = subprocess.Popen(
+            command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            cwd=workdir, env=env, text=True, encoding="utf-8", errors="replace",
+            creationflags=_CREATE_NO_WINDOW if win else 0,
+            start_new_session=not win,
         )
-    except subprocess.TimeoutExpired:
-        return RunResult(False, "", None, f"timeout {worker.timeout_seconds}s", elapsed())
     except FileNotFoundError:
         return RunResult(False, "", None, f"Không tìm thấy lệnh {command[0]}", elapsed())
-
-    stdout = proc.stdout or ""
-    stderr = proc.stderr or ""
+    except OSError as e:
+        return RunResult(False, "", None, f"lỗi chạy lệnh: {e}", elapsed())
+    try:
+        stdout, stderr = proc.communicate(input=prompt, timeout=worker.timeout_seconds)
+    except subprocess.TimeoutExpired:
+        _kill_tree(proc)
+        try:
+            proc.communicate(timeout=5)
+        except Exception:
+            pass
+        return RunResult(False, "", None, f"timeout {worker.timeout_seconds}s", elapsed())
+    except OSError as e:
+        _kill_tree(proc)
+        return RunResult(False, "", None, f"lỗi chạy lệnh: {e}", elapsed())
+    returncode = proc.returncode
+    stdout = stdout or ""
+    stderr = stderr or ""
     output = stdout.rstrip()
     # Thành công thì chỉ xét stderr: truyện trong stdout có thể chứa chữ "quota"...
-    text = stdout + "\n" + stderr if proc.returncode != 0 else stderr
+    text = stdout + "\n" + stderr if returncode != 0 else stderr
     limit_until = detect_limit(worker, text, now())
     if limit_until is not None:
         return RunResult(False, output, limit_until, "hết hạn mức", elapsed())
-    if proc.returncode != 0:
+    if returncode != 0:
         return RunResult(False, output, None,
-                         f"exit {proc.returncode}: {stderr[-500:]}", elapsed())
+                         f"exit {returncode}: {(stderr.strip() or stdout.strip())[-500:]}", elapsed())
     return RunResult(True, output, None, None, elapsed())
