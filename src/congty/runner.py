@@ -16,6 +16,7 @@ from .config import Worker
 from .quota import detect_limit
 
 _CREATE_NO_WINDOW = 0x08000000
+SHORT_STDOUT = 300  # stdout ngắn hơn: có thể là thông báo hết hạn mức
 
 
 @dataclass
@@ -90,7 +91,11 @@ def run_worker(worker: Worker, prompt: str, workdir: Path,
     stderr = stderr or ""
     output = stdout.rstrip()
     # Thành công thì chỉ xét stderr: truyện trong stdout có thể chứa chữ "quota"...
-    text = stdout + "\n" + stderr if returncode != 0 else stderr
+    # trừ khi stdout rất ngắn (CLI có thể in báo hết hạn mức ra stdout và thoát 0).
+    if returncode != 0 or len(stdout.strip()) < SHORT_STDOUT:
+        text = stdout + "\n" + stderr
+    else:
+        text = stderr
     limit_until = detect_limit(worker, text, now())
     if limit_until is not None:
         return RunResult(False, output, limit_until, "hết hạn mức", elapsed())

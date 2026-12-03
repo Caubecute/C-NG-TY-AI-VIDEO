@@ -10,8 +10,9 @@ workers:
       - "quota"
       - "Individual quota reached"
       - "limit reached"
+      - "hit your limit"
     reset_patterns: &reset
-      - "(?:try again at|mở lại|resets? at)\\s*(?P<time>\\d{1,2}:\\d{2})"
+      - "(?:try again at|mở lại|resets?(?:\\s+at)?)\\s*(?P<time>\\d{1,2}:\\d{2}(?:\\s*[ap]\\.?m\\.?)?|\\d{1,2}\\s*[ap]\\.?m\\.?)"
     runs_per_5h: 40
     runs_per_week: 400
     timeout_seconds: 900

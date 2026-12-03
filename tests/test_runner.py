@@ -67,3 +67,12 @@ def test_hang_with_grandchild_killed_fast(tmp_path):
 def test_missing_workdir(tmp_path):
     r = run_worker(make_worker("echo"), "hi", tmp_path / "khong_co")
     assert not r.ok and r.error.startswith("Không tìm thấy thư mục làm việc")
+
+
+def test_short_stdout_limit_notice_with_exit_0_is_limit(tmp_path):
+    w = make_worker("limit_stdout_ok")
+    w.limit_patterns.append("hit your limit")
+    w.reset_patterns.append(r"resets?\s+(?P<time>\d{1,2}(?::\d{2})?\s*[ap]m)")
+    r = run_worker(w, "hi", tmp_path, now=lambda: datetime(2026, 1, 1, 10, 0))
+    assert not r.ok and r.error == "hết hạn mức"
+    assert r.limit_until == datetime(2026, 1, 1, 15, 0)

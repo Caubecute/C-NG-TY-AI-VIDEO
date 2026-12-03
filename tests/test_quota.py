@@ -62,3 +62,27 @@ def test_detect_limit_none():
 def test_detect_limit_bad_time_falls_back():
     now = datetime(2026, 1, 1, 8, 0)
     assert detect_limit(mk(), "quota reached, try again at 99:99", now) == datetime(2026, 1, 1, 13, 0)
+
+
+def test_detect_limit_am_pm_reset_times():
+    w = mk(limit_patterns=["hit your limit"],
+           reset_patterns=[r"resets?\s+(?:at\s+)?(?P<time>\d{1,2}:\d{2}(?:\s*[ap]m)?|\d{1,2}\s*[ap]m)"])
+    now = datetime(2026, 1, 1, 8, 0)
+    assert detect_limit(w, "You've hit your limit · resets 3pm", now) == datetime(2026, 1, 1, 15, 0)
+    assert detect_limit(w, "You've hit your limit · resets 3:30pm", now) == datetime(2026, 1, 1, 15, 30)
+    assert detect_limit(w, "hit your limit, resets 12am", now) == datetime(2026, 1, 2, 0, 0)
+    assert detect_limit(w, "hit your limit, resets 12pm", now) == datetime(2026, 1, 1, 12, 0)
+    assert detect_limit(w, "hit your limit, resets 9 AM", now) == datetime(2026, 1, 1, 9, 0)
+
+
+def test_workers_yaml_detects_current_claude_wording():
+    from pathlib import Path
+    from congty.config import load_workers
+    ws = load_workers(Path(__file__).resolve().parents[1] / "workers.yaml")
+    now = datetime(2026, 1, 1, 8, 0)
+    for w in ws.values():
+        assert detect_limit(w, "5-hour limit reached ∙ You've hit your limit · resets 3pm (Asia/Saigon)",
+                            now) == datetime(2026, 1, 1, 15, 0)
+        assert detect_limit(w, "Claude usage limit reached. Your limit will reset at 3:30pm",
+                            now) == datetime(2026, 1, 1, 15, 30)
+        assert detect_limit(w, "Rate limit, try again at 09:49", now) == datetime(2026, 1, 1, 9, 49)

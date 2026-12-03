@@ -45,6 +45,26 @@ def _safe_search(pattern: str, text: str) -> re.Match | None:
         return None
 
 
+_CLOCK_RE = re.compile(r"^\s*(\d{1,2})(?::(\d{2}))?\s*(?:([ap])\.?m\.?)?\s*$", re.IGNORECASE)
+
+
+def _parse_clock(text: str) -> tuple[int, int] | None:
+    """'15:30', '3pm', '3:30 pm', '12am' -> (giờ, phút) 24h; None nếu không hợp lệ."""
+    m = _CLOCK_RE.match(text)
+    if not m:
+        return None
+    hh, mm, ap = int(m.group(1)), int(m.group(2) or 0), (m.group(3) or "").lower()
+    if m.group(2) is None and not ap:
+        return None  # chỉ có số giờ trơn: quá mơ hồ
+    if ap:
+        if not 1 <= hh <= 12:
+            return None
+        hh = hh % 12 + (12 if ap == "p" else 0)
+    if hh > 23 or mm > 59:
+        return None
+    return hh, mm
+
+
 def detect_limit(worker: Worker, output: str, now: datetime) -> datetime | None:
     """None nếu không có dấu hiệu hết hạn mức; ngược lại là thời điểm có thể chạy lại."""
     if not any(_safe_search(p, output) for p in worker.limit_patterns):
@@ -53,11 +73,10 @@ def detect_limit(worker: Worker, output: str, now: datetime) -> datetime | None:
         m = _safe_search(pattern, output)
         if not m or "time" not in m.groupdict() or not m.group("time"):
             continue
-        try:
-            hh, mm = m.group("time").split(":")[:2]
-            reset = now.replace(hour=int(hh), minute=int(mm), second=0, microsecond=0)
-        except ValueError:
+        hm = _parse_clock(m.group("time"))
+        if hm is None:
             continue
+        reset = now.replace(hour=hm[0], minute=hm[1], second=0, microsecond=0)
         if reset <= now:
             reset += timedelta(days=1)
         return reset

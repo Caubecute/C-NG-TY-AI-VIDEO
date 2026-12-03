@@ -19,7 +19,10 @@ elif mode == "fail":
     print("boom", file=sys.stderr)
     sys.exit(2)
 elif mode == "quota_ok":
-    print("Truyện về quota và rate limit của làng.")
+    # truyện dài (>= 300 ký tự) có chữ quota: không phải báo hết hạn mức
+    print("Truyện về quota và rate limit của làng. " + "Ngày xưa ở làng có một ông lão. " * 12)
+elif mode == "limit_stdout_ok":
+    print("You've hit your limit · resets 3pm")
 elif mode == "hang_child":
     import subprocess
     subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
