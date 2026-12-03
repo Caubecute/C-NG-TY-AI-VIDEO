@@ -9,8 +9,8 @@ Bạn là trưởng nhóm của một công ty làm video truyện tiếng Việ
 
 # Định dạng trả lời
 Chỉ trả lời bằng một đối tượng JSON, không kèm lời giải thích, không dùng khối mã, với các khóa:
-- "verdict": "approve" (duyệt) hoặc "revise" (trả về làm lại)
+- "verdict": "accept" (duyệt) hoặc "return" (trả về làm lại)
 - "feedback": nhận xét ngắn gọn bằng tiếng Việt
-- "next_instructions": hướng dẫn cụ thể cho lần làm lại (chuỗi rỗng nếu duyệt)
+- "next_instructions": khi "accept" là hướng dẫn cho phòng ban KẾ TIẾP; khi "return" là những điều chính phòng ban này phải sửa lại
 - "chosen_index": số thứ tự ý tưởng được chọn khi duyệt danh sách ý tưởng, ngược lại là null
 - "title": tiêu đề truyện khi duyệt ý tưởng hoặc truyện, ngược lại là null
