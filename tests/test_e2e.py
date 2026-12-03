@@ -10,6 +10,7 @@ import pytest
 from congty import cli, notify
 from congty.plugins import clear_registry
 from congty.plugins.video import plugin as video_plugin
+from congty.plugins.video import preflight
 from congty.plugins.video.tts import WordTiming
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -49,6 +50,7 @@ def fake_synthesize(text, voice, rate, out_mp3):
 def test_e2e_full_pipeline(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(notify, "show_toast", lambda title, msg: None)
     monkeypatch.setattr(video_plugin, "synthesize", fake_synthesize)
+    monkeypatch.setattr(preflight, "_has_edge_tts", lambda: True)  # edge-tts giả ở trên
     clear_registry()
 
     cdir = tmp_path / "companies" / "video_ai"

@@ -166,3 +166,60 @@ def test_cli_phuc_vu_refuses_when_lock_held(cenv, held_lock, monkeypatch, capsys
     monkeypatch.setattr(cli, "serve", lambda e, s: pytest.fail("không được phục vụ"))
     assert run(cenv, "phuc-vu") == 1
     assert capsys.readouterr().out.strip()
+
+
+PROBLEM = "Chưa có ffmpeg: chạy `winget install Gyan.FFmpeg` rồi mở lại cửa sổ dòng lệnh."
+
+
+def test_cli_giao_preflight_problems_exit_2_without_starting(cenv, monkeypatch, capsys):
+    monkeypatch.setattr(cli, "check_environment", lambda company: [PROBLEM, "Chưa có clip"])
+    runner = FakeRunner()
+    assert run(cenv, "giao", "truyện ma", runner=runner) == 2
+    out = capsys.readouterr().out
+    assert PROBLEM in out and "Chưa có clip" in out
+    assert runner.calls == []
+    store = Store(cenv / "congty.db")
+    assert store.list_projects() == []
+    store.close()
+
+
+def test_cli_phuc_vu_preflight_problems_exit_2(cenv, monkeypatch, capsys):
+    monkeypatch.setattr(cli, "check_environment", lambda company: [PROBLEM])
+    monkeypatch.setattr(cli, "serve", lambda e, s: pytest.fail("không được phục vụ"))
+    assert run(cenv, "phuc-vu") == 2
+    assert PROBLEM in capsys.readouterr().out
+
+
+def _error_project(cenv):
+    from congty.runner import RunResult
+    bad = RunResult(False, "", None, "exit 1: hỏng", 0.1)
+    runner = FakeRunner()
+    runner.overrides[("chatgpt1", "y_tuong")] = [bad]
+    runner.overrides[("gemini1", "y_tuong")] = [bad]
+    assert run(cenv, "giao", "truyện ma", "--che-do", "auto", runner=runner) == 0
+
+
+def test_cli_thu_lai_resumes_error_project(cenv, capsys):
+    _error_project(cenv)
+    assert "lỗi" in capsys.readouterr().out
+    assert run(cenv, "thu-lai", "1") == 0
+    assert "done" in capsys.readouterr().out
+    assert run(cenv, "thu-lai", "1") == 1  # không còn lỗi
+    assert "chỉ thử lại được dự án lỗi" in capsys.readouterr().out
+
+
+def test_cli_thu_lai_with_lock_held_only_marks_running(cenv, capsys):
+    _error_project(cenv)
+    from congty.lock import EngineLock
+    lk = EngineLock(cenv / "congty.lock")
+    assert lk.try_acquire()
+    try:
+        runner = FakeRunner()
+        assert run(cenv, "thu-lai", "1", runner=runner) == 0
+        assert BUSY_MSG in capsys.readouterr().out
+        assert runner.calls == []
+        store = Store(cenv / "congty.db")
+        assert store.get_project(1).status == "running"
+        store.close()
+    finally:
+        lk.release()

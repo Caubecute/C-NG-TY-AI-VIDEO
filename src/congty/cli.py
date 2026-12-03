@@ -10,7 +10,7 @@ from pathlib import Path
 from .config import ConfigError, load_company, load_workers
 from .engine import Engine
 from .lock import EngineLock
-from .plugins import load_builtin_plugins
+from .plugins import check_environment, load_builtin_plugins
 from .quota import usage
 from .runner import run_worker
 from .scheduler import clear_busy, serve
@@ -38,6 +38,8 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("--gop-y", help="góp ý để làm lại bước này")
     b = sub.add_parser("bo", help="bỏ một dự án")
     b.add_argument("pid", type=int)
+    t = sub.add_parser("thu-lai", help="chạy lại dự án bị lỗi (sau khi đã sửa nguyên nhân)")
+    t.add_argument("pid", type=int)
     sub.add_parser("chay", help="chạy tiếp các dự án dang dở (một lần)")
     sub.add_parser("phuc-vu", help="chạy liên tục theo lịch trong company.yaml")
     m = sub.add_parser("mo", help="mở thư mục dự án")
@@ -78,7 +80,8 @@ def _print_status(engine: Engine, store: Store) -> None:
 LOCK_BUSY = "phuc-vu đang chạy, sẽ tự làm tiếp."
 LOCK_SERVE_BUSY = ("Đã có một tiến trình congty khác đang chạy (phuc-vu hoặc một lệnh khác). "
                    "Đợi nó xong rồi chạy lại.")
-ADVANCING = ("giao", "duyet", "chay", "phuc-vu")
+ADVANCING = ("giao", "duyet", "chay", "thu-lai", "phuc-vu")
+PREFLIGHT = ("giao", "thu-lai", "phuc-vu")
 
 
 def _run(args, runner, clock) -> int:
@@ -87,6 +90,13 @@ def _run(args, runner, clock) -> int:
     workers = load_workers(workers_path)
     load_builtin_plugins()
     db = Path(args.db) if args.db else company.dir / "congty.db"
+    if args.cmd in PREFLIGHT:
+        problems = check_environment(company)
+        if problems:
+            print("Chưa sẵn sàng làm việc, cần sửa:")
+            for msg in problems:
+                print(f"  - {msg}")
+            return 2
     lock = EngineLock(company.dir / "congty.lock")
     try:
         # Chỉ một tiến trình được chạy tiếp dự án; ai không giữ khóa thì chỉ ghi nhận.
@@ -106,7 +116,7 @@ def _run(args, runner, clock) -> int:
 
 def _dispatch(args, engine: Engine, store: Store, locked: bool) -> int:
     cmd = args.cmd
-    if locked and cmd in ("giao", "duyet", "chay"):
+    if locked and cmd in ("giao", "duyet", "chay", "thu-lai"):
         clear_busy(engine, store)  # chỉ người giữ khóa mới xóa cờ "đang làm" còn sót
     if cmd == "giao":
         pid = engine.start(args.yeu_cau, args.che_do)
@@ -121,6 +131,13 @@ def _dispatch(args, engine: Engine, store: Store, locked: bool) -> int:
         engine.approve(args.pid, choice=args.chon, feedback=args.gop_y)
         if not locked:
             print(f"Dự án #{args.pid}: đã ghi nhận. {LOCK_BUSY}")
+            return 0
+        status = engine.advance(args.pid)
+        print(f"Dự án #{args.pid}: {_vi(status)} ({status})")
+    elif cmd == "thu-lai":
+        engine.retry(args.pid)
+        if not locked:
+            print(f"Dự án #{args.pid}: sẽ thử lại. {LOCK_BUSY}")
             return 0
         status = engine.advance(args.pid)
         print(f"Dự án #{args.pid}: {_vi(status)} ({status})")
