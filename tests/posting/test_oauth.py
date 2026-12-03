@@ -157,9 +157,11 @@ def test_facebook_choose_pages_then_accounts_created(ctx):
     [a] = acc.list_accounts(ctx.store)
     assert out == {"accounts": [{"id": a.id, "platform": "facebook", "name": "Trang Phụ"}]}
     assert (a.remote_id, a.status) == ("P2", "ok")
-    assert a.token_expires_at == pytest.approx(oauth._now() + 60 * 86400, abs=10)
+    # mã Trang lấy bằng mã người dùng dài hạn không hết hạn → không bắt đăng nhập lại sau 60 ngày
+    assert a.token_expires_at is None
     tok = ctx.secrets.get(acc.token_key(a.id))
     assert tok["access_token"] == "PAGE-TOKEN-2" and tok["user_access_token"].startswith("EAALONG")
+    assert tok["expires_at"] is None
     # chỉ dùng được một lần
     with pytest.raises(oauth.OAuthError):
         oauth.choose(r["pending_id"], ["P1"], ctx.store, ctx.secrets)
@@ -354,17 +356,19 @@ def test_concurrent_refresh_happens_once(ctx, monkeypatch):
 
 
 def test_meta_expiry_warning(ctx, monkeypatch):
-    r = connect(ctx, "facebook")
-    oauth.choose(r["pending_id"], ["P1"], ctx.store, ctx.secrets)
+    r = connect(ctx, "instagram")
+    oauth.choose(r["pending_id"], ["IG1"], ctx.store, ctx.secrets)
     [a] = acc.list_accounts(ctx.store)
-    assert oauth.access_token(a.id, ctx.store, ctx.secrets) == "PAGE-TOKEN-1"
+    tok = oauth.access_token(a.id, ctx.store, ctx.secrets)
+    assert tok.startswith("EAALONG")
     assert ctx.toasts == []
     exp = a.token_expires_at
+    assert exp == pytest.approx(oauth._now() + 60 * 86400, abs=10)
     monkeypatch.setattr(oauth, "_now", lambda: exp - 6 * 86400 - 60)
     for _ in range(2):
-        assert oauth.access_token(a.id, ctx.store, ctx.secrets) == "PAGE-TOKEN-1"
+        assert oauth.access_token(a.id, ctx.store, ctx.secrets) == tok
     assert len(ctx.toasts) == 1
-    assert "Trang Truyện Ma" in ctx.toasts[0] and "cần đăng nhập lại" in ctx.toasts[0]
+    assert "@truyen_ma" in ctx.toasts[0] and "cần đăng nhập lại" in ctx.toasts[0]
     assert "6 ngày" in ctx.toasts[0]
     assert acc.get_account(ctx.store, a.id).status == "ok"
     # check_expiry (vòng phục vụ gọi định kỳ) không cảnh báo lặp
@@ -377,6 +381,20 @@ def test_meta_expiry_warning(ctx, monkeypatch):
     assert str(ei.value) == "Tài khoản cần đăng nhập lại"
     assert acc.get_account(ctx.store, a.id).status == "can_dang_nhap_lai"
     assert len(ctx.toasts) == 2
+
+
+def test_facebook_page_token_never_forces_relogin(ctx, monkeypatch):
+    r = connect(ctx, "facebook")
+    oauth.choose(r["pending_id"], ["P1"], ctx.store, ctx.secrets)
+    [a] = acc.list_accounts(ctx.store)
+    # cả tài khoản Trang lưu trước bản sửa (còn ghi hạn 60 ngày) cũng không bị bắt đăng nhập lại
+    key = acc.token_key(a.id)
+    ctx.secrets.set(key, dict(ctx.secrets.get(key), expires_at=oauth._now() + 60 * 86400))
+    later = oauth._now() + 400 * 86400
+    monkeypatch.setattr(oauth, "_now", lambda: later)
+    oauth.check_expiry(ctx.store, ctx.secrets)
+    assert oauth.access_token(a.id, ctx.store, ctx.secrets) == "PAGE-TOKEN-1"
+    assert acc.get_account(ctx.store, a.id).status == "ok" and ctx.toasts == []
 
 
 def test_check_expiry_warns_without_posting(ctx, monkeypatch):

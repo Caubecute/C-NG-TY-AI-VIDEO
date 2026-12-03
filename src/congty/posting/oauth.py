@@ -300,12 +300,15 @@ def choose(pending_id: str, remote_ids: list[str], store: Store, secrets: Secret
     out = []
     for i in chosen:
         if platform == "facebook":
+            # mã Trang lấy bằng mã người dùng dài hạn không có hạn → không cảnh báo 60 ngày
             blob = {"access_token": i["page_access_token"], "user_access_token": user_token,
-                    "page_id": i["page_id"], "expires_at": user_exp}
-        else:
+                    "page_id": i["page_id"], "expires_at": None}
+            exp = None
+        else:  # Instagram đăng bằng mã người dùng dài hạn (~60 ngày)
             blob = {"access_token": user_token, "page_id": i["page_id"],
                     "page_access_token": i["page_access_token"], "expires_at": user_exp}
-        out.append(_save_account(store, secrets, platform, i["remote_id"], i["name"], user_exp,
+            exp = user_exp
+        out.append(_save_account(store, secrets, platform, i["remote_id"], i["name"], exp,
                                  blob))
     return {"accounts": out}
 
@@ -386,6 +389,8 @@ def _refresh(store: Store, secrets: SecretsStore, a: _acc.Account, tok: dict) ->
 
 
 def _meta_token(store: Store, secrets: SecretsStore, a: _acc.Account, tok: dict) -> str:
+    if a.platform == "facebook":  # mã Trang không hết hạn (kể cả tài khoản lưu kèm hạn cũ)
+        return tok["access_token"]
     exp = tok.get("expires_at") or a.token_expires_at
     if exp is not None:
         left = float(exp) - _now()
@@ -412,9 +417,10 @@ def _warn_once(store: Store, secrets: SecretsStore, a: _acc.Account, left: float
 
 
 def check_expiry(store: Store, secrets: SecretsStore) -> None:
-    """Gọi định kỳ (vòng phục vụ): cảnh báo token Meta sắp hết hạn, đánh dấu cái đã hết hạn."""
+    """Gọi định kỳ (vòng phục vụ): cảnh báo token Instagram (Meta, ~60 ngày) sắp hết hạn,
+    đánh dấu cái đã hết hạn. Trang Facebook dùng mã Trang không hết hạn."""
     for a in _acc.list_accounts(store):
-        if a.platform not in ("facebook", "instagram") or a.status != "ok":
+        if a.platform != "instagram" or a.status != "ok":
             continue
         tok = secrets.get(_acc.token_key(a.id))
         if not tok or not tok.get("access_token"):
