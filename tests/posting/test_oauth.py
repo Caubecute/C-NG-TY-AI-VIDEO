@@ -57,6 +57,10 @@ def connect(e, platform):
     return oauth.finish(platform, query, redirect, e.store, e.secrets)
 
 
+def pending_key(state: str) -> str:
+    return "oauth_pending:" + hashlib.sha256(state.encode()).hexdigest()
+
+
 def all_secret_text(e) -> str:
     return json.dumps({k: e.secrets.get(k) for k in e.secrets.keys()})
 
@@ -77,7 +81,7 @@ def test_tiktok_pkce_challenge_format(ctx):
     assert q["response_type"] == "code" and q["scope"] == "user.info.basic,video.publish"
     assert q["code_challenge_method"] == "S256"
     assert re.fullmatch(r"[0-9a-f]{64}", q["code_challenge"])  # hex, không phải base64url
-    pending = ctx.secrets.get(f"oauth_pending:{q['state']}")
+    pending = ctx.secrets.get(pending_key(q['state']))
     v = pending["verifier"]
     assert 43 <= len(v) <= 128 and re.fullmatch(r"[A-Za-z0-9\-._~]+", v)
     assert q["code_challenge"] == hex256(v)
@@ -108,7 +112,7 @@ def test_youtube_connect_creates_account_with_refresh_token(ctx):
     assert q["scope"] == ("https://www.googleapis.com/auth/youtube.upload "
                           "https://www.googleapis.com/auth/youtube.readonly")
     assert q["code_challenge_method"] == "S256"
-    v = ctx.secrets.get(f"oauth_pending:{q['state']}")["verifier"]
+    v = ctx.secrets.get(pending_key(q['state']))["verifier"]
     assert q["code_challenge"] == s256(v)
     r = oauth.finish("youtube", follow_auth(url), REDIRECT.format("youtube"), ctx.store, ctx.secrets)
     [a] = acc.list_accounts(ctx.store)
@@ -227,7 +231,7 @@ def test_callback_error_param_400(ctx):
                                 "state": state, "code": "x"}, redirect, ctx.store, ctx.secrets)
     assert ei.value.status == 400 and "từ chối" in str(ei.value)
     assert acc.list_accounts(ctx.store) == [] and not ctx.fake.find("tiktok", "POST", "/token")
-    assert ctx.secrets.get(f"oauth_pending:{state}") is None  # state đã dùng xong
+    assert ctx.secrets.get(pending_key(state)) is None  # state đã dùng xong
 
 
 def test_start_without_app_credentials(ctx):
@@ -482,7 +486,9 @@ def test_web_callback_bad_state_and_error_page(web):
     st, h, b = wreq(web, "GET", "/oauth/youtube/callback?code=abc&state=sai")
     assert st == 400 and h["content-type"].startswith("text/html")
     assert "Phiên đăng nhập" in b.decode("utf-8")
-    st, h, b = wreq(web, "GET", "/oauth/tiktok/callback?error=access_denied"
+    st, h, _ = wreq(web, "GET", "/oauth/tiktok/bat-dau")
+    state = parse_qs(urlsplit(h["location"]).query)["state"][0]
+    st, h, b = wreq(web, "GET", f"/oauth/tiktok/callback?state={state}&error=access_denied"
                     "&error_description=%3Cscript%3Ealert(1)%3C%2Fscript%3E")
     text = b.decode("utf-8")
     assert st == 400 and "<script>" not in text and "&lt;script&gt;" in text
@@ -558,3 +564,68 @@ def test_browser_facebook_flow_end_to_end(web):
         finally:
             b.close()
     assert [a.remote_id for a in acc.list_accounts(web.store)] == ["P2"]
+
+
+# ---------------------------------------------------------------- vá sau review
+def test_state_and_pending_id_never_stored_raw(ctx):
+    url = oauth.start("youtube", REDIRECT.format("youtube"), ctx.store, ctx.secrets)
+    state = parse_qs(urlsplit(url).query)["state"][0]
+    keys = ctx.secrets.keys()
+    assert pending_key(state) in keys and not any(state in k for k in keys)
+    r = connect(ctx, "facebook")
+    pid = r["pending_id"]
+    keys = ctx.secrets.keys()
+    assert "oauth_choose:" + hashlib.sha256(pid.encode()).hexdigest() in keys
+    assert not any(pid in k for k in keys)
+    oauth.choose(pid, ["P1"], ctx.store, ctx.secrets)
+    assert not any(k.startswith("oauth_choose:") for k in ctx.secrets.keys())
+
+
+@pytest.mark.parametrize("state", [None, "sai", "valid_other_platform"])
+def test_error_param_without_valid_state_shows_bad_state(ctx, state):
+    q = {"error": "access_denied", "error_description": "Gọi số 0900 để nhận quà"}
+    if state == "valid_other_platform":
+        url = oauth.start("tiktok", REDIRECT.format("tiktok"), ctx.store, ctx.secrets)
+        q["state"] = parse_qs(urlsplit(url).query)["state"][0]
+    elif state:
+        q["state"] = state
+    with pytest.raises(oauth.OAuthError) as ei:
+        oauth.finish("youtube", q, REDIRECT.format("youtube"), ctx.store, ctx.secrets)
+    assert str(ei.value) == oauth.BAD_STATE and "0900" not in str(ei.value)
+
+
+def test_web_error_page_without_state_shows_bad_state(web):
+    st, h, b = wreq(web, "GET", "/oauth/tiktok/callback?error=x&error_description=G%E1%BB%8Di%200900")
+    text = b.decode("utf-8")
+    assert st == 400 and "Phiên đăng nhập" in text and "0900" not in text
+
+
+@pytest.mark.parametrize("origin", [None, "null"])
+def test_web_choose_requires_origin(web, origin):
+    st, h, b = web_connect(web, "facebook")
+    pid = re.search(r'name="pending_id" value="([^"]+)"', b).group(1)
+    headers = {"Content-Type": "application/x-www-form-urlencoded"}
+    if origin is not None:
+        headers["Origin"] = origin
+    body = urlencode({"pending_id": pid, "remote_id": "P1"})
+    assert wreq(web, "POST", "/oauth/chon", body=body, headers=headers)[0] == 403
+    # Sec-Fetch-Site không phải same-origin cũng không thay được Origin
+    assert wreq(web, "POST", "/oauth/chon", body=body,
+                headers={**headers, "Sec-Fetch-Site": "cross-site"})[0] == 403
+    assert acc.list_accounts(web.store) == []
+    # trình duyệt cũ không gửi Origin nhưng có Sec-Fetch-Site: same-origin → nhận
+    if origin is None:
+        st, _, b = wreq(web, "POST", "/oauth/chon", body=body,
+                        headers={**headers, "Sec-Fetch-Site": "same-origin"})
+        assert st == 200 and "Đã kết nối" in b.decode("utf-8")
+
+
+@pytest.mark.parametrize("status,permanent", [(400, True), (503, False)])
+def test_web_platform_error_advice_depends_on_permanence(web, status, permanent):
+    web.fake.respond_once("youtube", "POST", "/token",
+                          (status, {"error": "invalid_grant", "error_description": "Mã hỏng"}))
+    st, h, b = web_connect(web, "youtube")
+    assert st == 502 and "Mã hỏng" in b
+    assert ("thử lại sau ít phút" in b) is (not permanent)
+    if permanent:
+        assert "Thêm tài khoản" in b

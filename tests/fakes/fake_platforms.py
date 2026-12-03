@@ -123,7 +123,8 @@ class FakePlatforms:
     # ------------------------------------------------------------ tuyến
     def add_route(self, platform: str, method: str, pattern: str, handler: Handler) -> None:
         """Tuyến thêm sau được ưu tiên (ghi đè tuyến mặc định)."""
-        self._routes.insert(0, (platform, method.upper(), re.compile(pattern), handler))
+        with self._lock:  # an toàn khi test thêm tuyến lúc máy chủ đang phục vụ
+            self._routes.insert(0, (platform, method.upper(), re.compile(pattern), handler))
 
     def respond_once(self, platform: str, method: str, pattern: str, response: Any) -> None:
         """Lần khớp kế tiếp trả `response` ((status, body[, headers]) hoặc DROP) thay cho tuyến."""
@@ -161,8 +162,9 @@ class FakePlatforms:
                     resp = r
                     del self._once[i]
                     break
+            routes = list(self._routes)
         if resp is None:
-            for p, m, pat, fn in self._routes:
+            for p, m, pat, fn in routes:
                 mt = pat.fullmatch(sub)
                 if p == platform and m == h.command and mt:
                     req.match = mt

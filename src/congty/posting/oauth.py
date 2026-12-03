@@ -39,6 +39,12 @@ PENDING_PREFIX = "oauth_pending:"
 CHOOSE_PREFIX = "oauth_choose:"
 
 
+def _key(prefix: str, secret: str) -> str:
+    """Khóa lưu = SHA-256 của giá trị bí mật: giá trị kẻ tấn công gửi lên không bao giờ được
+    so sánh trực tiếp (tra dict theo hash), và tệp bí mật không chứa state / pending_id thô."""
+    return prefix + hashlib.sha256(secret.encode("utf-8")).hexdigest()
+
+
 def _now() -> float:
     return _util_now()
 
@@ -110,7 +116,7 @@ def start(platform: str, redirect_uri: str, store: Store, secrets: SecretsStore)
                       code_challenge_method="S256")
     if platform == "youtube":
         params.update(access_type="offline", prompt="consent")
-    secrets.set(PENDING_PREFIX + state, pending)
+    secrets.set(_key(PENDING_PREFIX, state), pending)
     return f"{p['auth_url']}?{urlencode(params)}"
 
 
@@ -122,16 +128,18 @@ def finish(platform: str, query: dict, redirect_uri: str, store: Store,
     không lưu gì."""
     _check_platform(platform)
     state = query.get("state") or ""
-    pending = secrets.pop(PENDING_PREFIX + state) if 0 < len(state) <= 200 else None
+    pending = secrets.pop(_key(PENDING_PREFIX, state)) if 0 < len(state) <= 200 else None
+    if (pending is None or pending.get("platform") != platform
+            or pending.get("redirect_uri") != redirect_uri
+            or float(pending.get("expires_at") or 0) < _now()):
+        # kể cả khi có `error`: không hiện chữ từ URL khi state không hợp lệ (trang bất kỳ có thể
+        # mở /oauth/<p>/callback?error=…&error_description=<chữ của kẻ tấn công>)
+        raise OAuthError(BAD_STATE)
     if query.get("error"):
         desc = str(query.get("error_description") or query.get("error_reason")
                    or query["error"])[:200]
         raise OAuthError(f"{NAMES[platform]} báo lỗi: {desc}. Chưa lưu gì — bấm Thêm tài khoản "
                          "để thử lại.")
-    if (pending is None or pending.get("platform") != platform
-            or pending.get("redirect_uri") != redirect_uri
-            or float(pending.get("expires_at") or 0) < _now()):
-        raise OAuthError(BAD_STATE)
     code = query.get("code")
     if not code:
         raise OAuthError(f"{NAMES[platform]} không gửi mã đăng nhập. Chưa lưu gì — "
@@ -266,7 +274,7 @@ def _finish_meta(platform, code, pending, secrets) -> dict:
         raise OAuthError("Không thấy tài khoản Instagram doanh nghiệp / nhà sáng tạo nào liên kết "
                          "với Trang của bạn. Liên kết Instagram với Trang rồi thử lại. Chưa lưu gì.")
     pending_id = _rand.token_urlsafe(24)
-    secrets.set(CHOOSE_PREFIX + pending_id, {
+    secrets.set(_key(CHOOSE_PREFIX, pending_id), {
         "platform": platform, "expires_at": _now() + PENDING_TTL, "user_token": user_token,
         "user_expires_at": user_exp, "items": items})
     return {"choose": [{"remote_id": i["remote_id"], "name": i["name"]} for i in items],
@@ -275,7 +283,7 @@ def _finish_meta(platform, code, pending, secrets) -> dict:
 
 def choose(pending_id: str, remote_ids: list[str], store: Store, secrets: SecretsStore) -> dict:
     """Lưu các Trang / tài khoản Instagram chủ dự án đã chọn (dùng một lần)."""
-    key = CHOOSE_PREFIX + (pending_id or "")
+    key = _key(CHOOSE_PREFIX, pending_id or "")
     pend = secrets.get(key) if 0 < len(pending_id or "") <= 200 else None
     if pend is None or float(pend.get("expires_at") or 0) < _now():
         raise OAuthError("Phiên chọn Trang đã hết hạn hoặc đã dùng. Bấm Thêm tài khoản để thử lại.")

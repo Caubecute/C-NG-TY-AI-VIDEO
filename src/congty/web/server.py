@@ -199,8 +199,11 @@ def make_server(company, workers, db_path: Path, wake: threading.Event,
                 except oauth.OAuthError as exc:
                     self._page(exc.status, fail, [str(exc)], error=True)
                 except PlatformError as exc:
-                    self._page(502, fail, [f"Nền tảng trả lỗi: {exc.message}",
-                                           "Chưa lưu gì — thử lại sau ít phút."], error=True)
+                    advice = ("Chưa lưu gì — kiểm tra mã ứng dụng / quyền trên trang nhà phát "
+                              "triển, rồi quay lại trang Tài khoản bấm Thêm tài khoản."
+                              if exc.permanent else "Chưa lưu gì — thử lại sau ít phút.")
+                    self._page(502, fail, [f"Nền tảng trả lỗi: {exc.message}", advice],
+                               error=True)
                 except SecretsCorrupt as exc:
                     self._page(500, fail, [str(exc)], error=True)
                 except ActionError as exc:
@@ -503,6 +506,11 @@ def make_server(company, workers, db_path: Path, wake: threading.Event,
                 return self._err(403, "Nguồn gửi không hợp lệ")
             path = urlsplit(self.path).path
             if path == "/oauth/chon":  # biểu mẫu cùng nguồn: nơi DUY NHẤT nhận form-urlencoded
+                # form HTML gửi được từ mọi trang: bắt buộc bằng chứng cùng nguồn
+                # (Origin đúng — đã kiểm ở trên — hoặc, khi thiếu Origin, Sec-Fetch-Site)
+                if origin is None and \
+                        (self.headers.get("Sec-Fetch-Site") or "").lower() != "same-origin":
+                    return self._err(403, "Nguồn gửi không hợp lệ")
                 return self._oauth_choose()
             routes = {"/api/giao", "/api/duyet", "/api/bo", "/api/thu-lai", "/api/mo",
                       "/api/cai-dat", "/api/tai-khoan/ung-dung", "/api/tai-khoan/go",
