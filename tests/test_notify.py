@@ -35,3 +35,14 @@ def test_show_toast_never_raises(monkeypatch):
 
     monkeypatch.setattr(notify.subprocess, "run", boom)
     notify.show_toast("t", "m")
+
+
+def test_toast_uses_registered_powershell_appid(monkeypatch):
+    captured = {}
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(notify.subprocess, "run",
+                        lambda *a, **k: captured.update(k.get("env", {})))
+    notify.show_toast("Công ty AI", "xin chào")
+    assert captured["CONGTY_TOAST_APPID"] == (
+        "{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe")
+    assert captured["CONGTY_TOAST_TITLE"] == "Công ty AI"

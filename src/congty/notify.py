@@ -8,7 +8,9 @@ from pathlib import Path
 
 from .store import Store
 
-APP_ID = "Công ty AI"
+TITLE = "Công ty AI"
+# AppId đã đăng ký sẵn của PowerShell: AppId tự đặt (chưa đăng ký) bị Windows 10/11 bỏ qua.
+APP_ID = r"{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe"
 
 _PS_SCRIPT = r"""
 $ErrorActionPreference = 'Stop'
@@ -58,4 +60,4 @@ def log(store: Store, kind: str, message: str, pid: int | None = None,
         except OSError:
             pass
     if toast:
-        show_toast(APP_ID, message)
+        show_toast(TITLE, message)
