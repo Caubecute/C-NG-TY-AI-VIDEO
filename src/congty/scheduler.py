@@ -53,7 +53,8 @@ def _last_run(store: Store) -> datetime | None:
 
 
 def clear_busy(engine: Engine, store: Store) -> None:
-    """Chỉ có một tiến trình engine: cờ 'đang làm' còn sót là của lần chạy trước bị tắt giữa chừng."""
+    """Chỉ gọi khi đang giữ khóa engine (congty.lock): khi đó không tiến trình nào khác đang
+    chạy, nên cờ 'đang làm' còn sót là của lần chạy trước bị tắt giữa chừng."""
     for wid in engine.workers:
         ws = store.worker_state(wid)
         if ws.busy_project is not None:

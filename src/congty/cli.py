@@ -9,6 +9,7 @@ from pathlib import Path
 
 from .config import ConfigError, load_company, load_workers
 from .engine import Engine
+from .lock import EngineLock
 from .plugins import load_builtin_plugins
 from .quota import usage
 from .runner import run_worker
@@ -74,47 +75,75 @@ def _print_status(engine: Engine, store: Store) -> None:
         print(f"  {datetime.fromtimestamp(e.ts):%d/%m %H:%M} [{e.kind}] {e.message}")
 
 
+LOCK_BUSY = "phuc-vu đang chạy, sẽ tự làm tiếp."
+LOCK_SERVE_BUSY = ("Đã có một tiến trình congty khác đang chạy (phuc-vu hoặc một lệnh khác). "
+                   "Đợi nó xong rồi chạy lại.")
+ADVANCING = ("giao", "duyet", "chay", "phuc-vu")
+
+
 def _run(args, runner, clock) -> int:
     company = load_company(Path(args.company), Path(args.workers) if args.workers else None)
     workers_path = Path(args.workers) if args.workers else company.dir.parent.parent / "workers.yaml"
     workers = load_workers(workers_path)
     load_builtin_plugins()
     db = Path(args.db) if args.db else company.dir / "congty.db"
-    with Store(db) as store:
-        kwargs = {"runner": runner or run_worker}
-        if clock is not None:
-            kwargs["clock"] = clock
-        engine = Engine(company, workers, store, **kwargs)
-        if args.cmd in ("giao", "duyet", "chay"):
-            clear_busy(engine, store)
-        cmd = args.cmd
-        if cmd == "giao":
-            pid = engine.start(args.yeu_cau, args.che_do)
-            status = engine.advance(pid)
-            print(f"Dự án #{pid}: {_vi(status)} ({status})")
-        elif cmd == "trang-thai":
-            _print_status(engine, store)
-        elif cmd == "duyet":
-            engine.approve(args.pid, choice=args.chon, feedback=args.gop_y)
-            status = engine.advance(args.pid)
-            print(f"Dự án #{args.pid}: {_vi(status)} ({status})")
-        elif cmd == "bo":
-            engine.reject(args.pid)
-            print(f"Đã bỏ dự án #{args.pid}")
-        elif cmd == "chay":
-            engine.resume_all()
-            print("Đã chạy tiếp các dự án dang dở.")
-        elif cmd == "phuc-vu":
-            print("Đang phục vụ theo lịch. Nhấn Ctrl+C để dừng.")
-            serve(engine, store)
-        elif cmd == "mo":
-            folder = store.get_project(args.pid).folder
-            if not folder:
-                print(f"Dự án #{args.pid} chưa có thư mục")
-                return 1
-            if sys.platform == "win32":
-                os.startfile(folder)  # type: ignore[attr-defined]
-            print(folder)
+    lock = EngineLock(company.dir / "congty.lock")
+    try:
+        # Chỉ một tiến trình được chạy tiếp dự án; ai không giữ khóa thì chỉ ghi nhận.
+        locked = args.cmd in ADVANCING and lock.try_acquire()
+        if args.cmd == "phuc-vu" and not locked:
+            print(LOCK_SERVE_BUSY)
+            return 1
+        with Store(db) as store:
+            kwargs = {"runner": runner or run_worker}
+            if clock is not None:
+                kwargs["clock"] = clock
+            engine = Engine(company, workers, store, **kwargs)
+            return _dispatch(args, engine, store, locked)
+    finally:
+        lock.release()
+
+
+def _dispatch(args, engine: Engine, store: Store, locked: bool) -> int:
+    cmd = args.cmd
+    if locked and cmd in ("giao", "duyet", "chay"):
+        clear_busy(engine, store)  # chỉ người giữ khóa mới xóa cờ "đang làm" còn sót
+    if cmd == "giao":
+        pid = engine.start(args.yeu_cau, args.che_do)
+        if not locked:
+            print(f"Dự án #{pid}: đã nhận việc. {LOCK_BUSY}")
+            return 0
+        status = engine.advance(pid)
+        print(f"Dự án #{pid}: {_vi(status)} ({status})")
+    elif cmd == "trang-thai":
+        _print_status(engine, store)
+    elif cmd == "duyet":
+        engine.approve(args.pid, choice=args.chon, feedback=args.gop_y)
+        if not locked:
+            print(f"Dự án #{args.pid}: đã ghi nhận. {LOCK_BUSY}")
+            return 0
+        status = engine.advance(args.pid)
+        print(f"Dự án #{args.pid}: {_vi(status)} ({status})")
+    elif cmd == "bo":
+        engine.reject(args.pid)
+        print(f"Đã bỏ dự án #{args.pid}")
+    elif cmd == "chay":
+        if not locked:
+            print(LOCK_BUSY)
+            return 0
+        engine.resume_all()
+        print("Đã chạy tiếp các dự án dang dở.")
+    elif cmd == "phuc-vu":
+        print("Đang phục vụ theo lịch. Nhấn Ctrl+C để dừng.")
+        serve(engine, store)
+    elif cmd == "mo":
+        folder = store.get_project(args.pid).folder
+        if not folder:
+            print(f"Dự án #{args.pid} chưa có thư mục")
+            return 1
+        if sys.platform == "win32":
+            os.startfile(folder)  # type: ignore[attr-defined]
+        print(folder)
     return 0
 
 

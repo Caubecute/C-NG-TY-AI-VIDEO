@@ -90,3 +90,79 @@ def test_cli_chay(cenv):
 def test_cli_bad_company_exit_2(tmp_path, capsys):
     assert cli.main(["--company", str(tmp_path / "khong_co"), "trang-thai"], runner=FakeRunner()) == 2
     assert capsys.readouterr().out.strip()
+
+
+BUSY_MSG = "phuc-vu đang chạy, sẽ tự làm tiếp."
+
+
+@pytest.fixture
+def held_lock(cenv):
+    from congty.lock import EngineLock
+    lk = EngineLock(cenv / "congty.lock")
+    assert lk.try_acquire()
+    yield lk
+    lk.release()
+
+
+def test_cli_giao_with_lock_held_starts_without_advancing(cenv, held_lock, capsys):
+    runner = FakeRunner()
+    assert run(cenv, "giao", "truyện ma", "--che-do", "auto", runner=runner) == 0
+    out = capsys.readouterr().out
+    assert BUSY_MSG in out and "#1" in out
+    assert runner.calls == []
+    store = Store(cenv / "congty.db")
+    assert store.get_project(1).status == "running"
+    store.close()
+
+
+def test_cli_duyet_with_lock_held_only_approves(cenv, capsys):
+    assert run(cenv, "giao", "truyện ma", "--che-do", "step") == 0
+    from congty.lock import EngineLock
+    lk = EngineLock(cenv / "congty.lock")
+    assert lk.try_acquire()
+    try:
+        runner = FakeRunner()
+        capsys.readouterr()
+        assert run(cenv, "duyet", "1", "--chon", "2", runner=runner) == 0
+        assert BUSY_MSG in capsys.readouterr().out
+        assert runner.calls == []
+        store = Store(cenv / "congty.db")
+        assert store.get_project(1).status == "running"
+        store.close()
+    finally:
+        lk.release()
+
+
+def test_cli_chay_with_lock_held_keeps_busy_flags(cenv, held_lock, capsys):
+    run(cenv, "trang-thai")
+    store = Store(cenv / "congty.db")
+    store.save_worker_state(WorkerState("claude1", [], None, 99))
+    store.close()
+    capsys.readouterr()
+    runner = FakeRunner()
+    assert run(cenv, "chay", runner=runner) == 0
+    assert BUSY_MSG in capsys.readouterr().out
+    store = Store(cenv / "congty.db")
+    assert store.worker_state("claude1").busy_project == 99  # cờ của phuc-vu không bị xóa
+    store.close()
+
+
+def test_cli_phuc_vu_holds_lock_while_serving(cenv, monkeypatch, capsys):
+    from congty.lock import EngineLock
+    seen = []
+
+    def fake_serve(engine, store):
+        seen.append(EngineLock(cenv / "congty.lock").try_acquire())
+
+    monkeypatch.setattr(cli, "serve", fake_serve)
+    assert run(cenv, "phuc-vu") == 0
+    assert seen == [False]
+    lk = EngineLock(cenv / "congty.lock")
+    assert lk.try_acquire()  # đã nhả khi dừng
+    lk.release()
+
+
+def test_cli_phuc_vu_refuses_when_lock_held(cenv, held_lock, monkeypatch, capsys):
+    monkeypatch.setattr(cli, "serve", lambda e, s: pytest.fail("không được phục vụ"))
+    assert run(cenv, "phuc-vu") == 1
+    assert capsys.readouterr().out.strip()
