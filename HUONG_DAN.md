@@ -51,7 +51,9 @@ Thêm một thợ mới trong `workers.yaml`, chép khối của thợ cũ, đ�
 
 ## 4. Thêm video gameplay
 
-Bỏ các clip gameplay (.mp4, .mkv, .mov) vào `companies/video_ai/gameplay/`. Chương trình chọn ngẫu nhiên một clip làm nền cho mỗi video. Tùy chọn: tạo thư mục con `toi`, `hang`, `ban-ngay` để khớp không khí truyện (ví dụ truyện rùng rợn sẽ ưu tiên clip trong `toi`); nếu không khớp thì chọn clip bất kỳ.
+Bỏ các clip gameplay (.mp4, .mkv, .mov) vào `companies/video_ai/gameplay/`. Chương trình chọn ngẫu nhiên một clip làm nền cho mỗi video. Tùy chọn: chia clip vào các thư mục con theo không khí, ví dụ `toi`, `hang`, `ban-ngay`. Mỗi lần làm video, chương trình đưa danh sách tên các thư mục con này cho Phòng Đạo diễn, và Đạo diễn chọn đúng một tên hợp với truyện (ví dụ truyện rùng rợn chọn `toi`). Nếu không có thư mục con nào, hoặc thư mục được chọn không có clip, thì chọn clip bất kỳ.
+
+Phải có ít nhất một clip thì lệnh `giao` và `phuc-vu` mới chạy (xem mục 5, "Kiểm tra trước khi chạy").
 
 ## 5. Dùng hằng ngày
 
@@ -68,15 +70,39 @@ Mọi lệnh có dạng `congty --company companies/video_ai <lệnh>`.
 - Bỏ một dự án: `congty --company companies/video_ai bo 1`
 - Mở thư mục dự án: `congty --company companies/video_ai mo 1`
 - Chạy tiếp các dự án dang dở: `congty --company companies/video_ai chay`
+- Chạy lại một dự án bị lỗi (số 1), sau khi đã sửa nguyên nhân:
+  `congty --company companies/video_ai thu-lai 1`
 - Chạy liên tục theo lịch: `congty --company companies/video_ai phuc-vu` (nhấn Ctrl+C để dừng)
+
+Lưu ý: `--chon` và `--gop-y` không dùng chung trong một lệnh `duyet`: hoặc chọn ý tưởng, hoặc góp ý để làm lại.
+
+`trang-thai` cho biết dự án đang chờ gì, ví dụ "chờ chọn ý tưởng (dùng --chon)", "chờ duyệt truyện", "chờ duyệt video".
+
+### Kiểm tra trước khi chạy
+
+Trước khi `giao`, `thu-lai` hoặc `phuc-vu`, chương trình kiểm tra: đã có ít nhất một clip gameplay, đã cài `ffmpeg` và `ffprobe`, đã cài `edge-tts`. Nếu thiếu, nó in từng vấn đề kèm cách sửa (ví dụ "Chưa có ffmpeg: chạy `winget install Gyan.FFmpeg` rồi mở lại cửa sổ dòng lệnh") và không bắt đầu việc gì. Sửa xong thì chạy lại lệnh.
+
+### Khi `phuc-vu` đang chạy
+
+Tại một thời điểm chỉ một tiến trình được làm tiếp dự án (chương trình dùng file khóa `companies/video_ai/congty.lock`). Nếu `phuc-vu` đang chạy nền:
+
+- `giao` chỉ ghi nhận việc mới, `duyet` chỉ ghi nhận quyết định duyệt, `thu-lai` chỉ đánh dấu chạy lại, rồi in "phuc-vu đang chạy, sẽ tự làm tiếp." — `phuc-vu` sẽ làm tiếp trong vòng khoảng một phút.
+- `chay` không làm gì, chỉ in thông báo đó.
+- Chạy thêm một `phuc-vu` thứ hai sẽ bị từ chối. Ngược lại, nếu đang có một lệnh `giao`/`duyet`/`chay`/`thu-lai` chạy dở thì `phuc-vu` cũng từ chối: đợi lệnh đó xong rồi bật lại.
+
+`trang-thai`, `bo`, `mo` luôn dùng được.
 
 ### Ba chế độ (`--che-do`)
 
 - `step`: bạn duyệt hai bước: chọn ý tưởng và duyệt truyện. Sau đó chương trình tự dựng video đến khi xong (không dừng chờ duyệt video).
-- `final`: chạy tự động, chỉ dừng để bạn duyệt video cuối.
+- `final`: chạy tự động đến khi **dựng xong video và qua kiểm tra kỹ thuật**, rồi dừng để bạn xem video thật (thông báo "Video xong, chờ bạn duyệt: <tên truyện>"). Ưng thì `duyet <số>` để hoàn tất; không ưng thì `bo <số>` rồi giao lại (chưa hỗ trợ `--gop-y` để làm lại video).
 - `auto`: hoàn toàn tự động, không hỏi gì (hợp để chạy ban đêm).
 
-Khi dự án dừng ở trạng thái "chờ duyệt", hãy xem file trong thư mục dự án rồi dùng lệnh `duyet`.
+Khi dự án dừng ở trạng thái "chờ duyệt", hãy xem file trong thư mục dự án (`mo <số>`) rồi dùng lệnh `duyet`.
+
+Sau khi dựng, chương trình tự kiểm tra kỹ thuật: có đủ `ban_dai.mp4` và một `phan_XX.mp4` cho mỗi phần kịch bản, file không rỗng, có thời lượng, đúng khổ 1920x1080 (video dài) và 1080x1920 (video ngắn). Không đạt thì dự án chuyển sang "lỗi" kèm lý do.
+
+Nếu một dự án dừng vì bước chia kịch bản không có các phần `## Phần N`, lệnh `duyet` sẽ từ chối: hãy sửa tay file `kich_ban.md` trong thư mục dự án rồi `duyet` lại, hoặc dùng `duyet <số> --gop-y "..."` để làm lại.
 
 ## 6. Lịch chạy và giờ yên tĩnh
 
@@ -92,7 +118,7 @@ schedule:
 
 - `enabled`: bật/tắt chạy theo lịch (dùng với lệnh `phuc-vu`).
 - `times`: các giờ trong ngày tự chạy tiếp việc.
-- `final_review`: đặt `true` nếu muốn luôn dừng chờ bạn duyệt video cuối cho các việc chạy theo lịch.
+- `final_review`: đặt `true` nếu muốn các việc chạy theo lịch dừng chờ bạn duyệt video đã dựng xong (như chế độ `final`).
 - `quiet_hours`: khoảng giờ yên tĩnh, trong đó lịch tự động không khởi chạy việc mới (để máy yên khi bạn đang dùng).
 
 (Xem file `company.yaml` hiện có để biết định dạng chính xác.)
@@ -110,4 +136,5 @@ schedule:
 
 - Các thanh hạn mức (5 giờ, tuần) trong `trang-thai` chỉ là **ước tính** dựa trên số lần chương trình đã gọi mỗi thợ, không phải số liệu thật từ hãng. Chỉnh `runs_per_5h`, `runs_per_week` trong `workers.yaml` cho sát gói của bạn. Khi một thợ báo hết hạn mức, chương trình tự chuyển sang thợ khác hoặc chờ.
 - **Nội dung**: chỉ làm truyện gốc hoặc phóng tác truyện dân gian không còn bản quyền. Không yêu cầu chép truyện của người khác. Trưởng nhóm sẽ trả về những bản có dấu hiệu chép.
-- Nếu gặp lỗi, chạy `trang-thai` để xem nhật ký, sửa nguyên nhân rồi chạy `chay`.
+- Nếu gặp lỗi (dự án ở trạng thái "lỗi"), chạy `trang-thai` để xem nhật ký, sửa nguyên nhân rồi chạy `thu-lai <số>`. Các bước đã xong được giữ nguyên, chỉ làm tiếp từ bước bị lỗi. (`chay` chỉ chạy tiếp các dự án đang chạy dở hoặc chờ hạn mức, không động tới dự án lỗi.)
+- Chương trình dùng thông báo Windows (góc phải màn hình) đứng tên Windows PowerShell, tiêu đề "Công ty AI".
