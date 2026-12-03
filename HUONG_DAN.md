@@ -72,7 +72,7 @@ Mọi lệnh có dạng `congty --company companies/video_ai <lệnh>`.
 
 ### Ba chế độ (`--che-do`)
 
-- `step`: bạn duyệt từng bước quan trọng: chọn ý tưởng, duyệt truyện, và duyệt video cuối.
+- `step`: bạn duyệt hai bước: chọn ý tưởng và duyệt truyện. Sau đó chương trình tự dựng video đến khi xong (không dừng chờ duyệt video).
 - `final`: chạy tự động, chỉ dừng để bạn duyệt video cuối.
 - `auto`: hoàn toàn tự động, không hỏi gì (hợp để chạy ban đêm).
 
@@ -103,6 +103,8 @@ schedule:
 2. Tab **Triggers**: New, chọn **At log on** (khi đăng nhập).
 3. Tab **Actions**: New, **Program/script**: đường dẫn `congty.exe` (tìm bằng `where congty`), **Arguments**: `--company companies/video_ai phuc-vu`, **Start in**: thư mục dự án, ví dụ `D:\cong_ty_ai`.
 4. Lưu lại. Từ lần đăng nhập sau chương trình tự chạy nền.
+
+**Nhớ** đặt `schedule.enabled: true` trong `companies/video_ai/company.yaml` (mục 6). Nếu để `false`, `phuc-vu` chỉ chạy tiếp các dự án dang dở chứ không bao giờ tự bắt đầu việc theo lịch.
 
 ## 8. Lưu ý
 
