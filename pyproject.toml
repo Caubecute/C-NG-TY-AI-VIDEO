@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "congty"
+version = "0.1.0"
+description = "Công ty AI: điều phối các CLI AI như các phòng ban để làm video truyện tiếng Việt"
+requires-python = ">=3.11"
+dependencies = ["pydantic>=2", "PyYAML>=6"]
+
+[project.optional-dependencies]
+video = ["edge-tts"]
+
+[project.scripts]
+congty = "congty.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

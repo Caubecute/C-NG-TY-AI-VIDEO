@@ -1,0 +1,78 @@
+id: video_ai
+name: "Công ty Video AI"
+leader: claude1
+max_returns: 2
+reserve_percent: 20
+
+departments:
+  - id: y_tuong
+    name: "Phòng Ý tưởng"
+    prompt_file: y_tuong.md
+    workers: [chatgpt1, gemini1]
+    output_file: y_tuong.md
+    criteria:
+      - "Có từ 5 đến 10 ý tưởng, mỗi ý có tóm tắt và lý do hút người xem"
+      - "Các ý tưởng không trùng nhau về ý và bối cảnh"
+      - "Mỗi ý tưởng có hook mạnh, gây tò mò trong 3 giây đầu"
+      - "Là truyện gốc hoặc phóng tác truyện dân gian không bản quyền"
+  - id: content
+    name: "Phòng Content"
+    prompt_file: content.md
+    workers: [chatgpt1, gemini1]
+    output_file: truyen.md
+    criteria:
+      - "Truyện dài từ 1500 đến 4500 từ, đúng khung thời lượng"
+      - "Mở đầu có hook trong 3 giây đầu, cốt truyện có thắt nút và cao trào rõ"
+      - "Văn nói tự nhiên, đọc to nghe trôi chảy, không câu quá dài"
+      - "Truyện gốc hoặc phóng tác dân gian, không chép truyện có bản quyền"
+      - "Bám sát ý tưởng đã được chọn"
+  - id: tao_noi_dung
+    name: "Phòng Tạo nội dung"
+    prompt_file: tao_noi_dung.md
+    workers: [gemini1, chatgpt1]
+    output_file: kich_ban.md
+    criteria:
+      - "Chia thành các phần '## Phần N', mỗi phần 150 đến 450 từ"
+      - "Mỗi phần có hook mở đầu và kết bằng cliffhanger, trừ phần cuối"
+      - "Các phần ghép lại bao phủ toàn bộ truyện, không bỏ sót, không lặp ý"
+      - "Có mục '## Đăng bài' với tiêu đề YouTube, caption TikTok/Reels/Shorts và hashtag"
+  - id: dao_dien
+    name: "Phòng Đạo diễn"
+    prompt_file: dao_dien.md
+    workers: [gemini1, chatgpt1]
+    output_file: dao_dien.json
+    criteria:
+      - "Chỉ trả về JSON hợp lệ với đủ ba khóa voice, rate, mood"
+      - "Giọng đọc là giọng vi-VN hợp với thể loại và không khí truyện"
+      - "Tốc độ đọc (rate) hợp lý, dễ nghe khi đọc to"
+
+pipeline:
+  - id: y_tuong
+    type: ai
+    department: y_tuong
+    approval_in_modes: [step]
+  - id: content
+    type: ai
+    department: content
+    approval_in_modes: [step]
+  - id: tao_noi_dung
+    type: ai
+    department: tao_noi_dung
+  - id: dao_dien
+    type: ai
+    department: dao_dien
+  - id: video
+    type: tool
+    plugin: video
+    approval_in_modes: [final]
+
+schedule:
+  enabled: false
+  times: []
+  quiet_hours: []
+  final_review: false
+
+video:
+  gameplay_dir: gameplay
+  default_voice: vi-VN-HoaiMyNeural
+  words_per_minute: 150

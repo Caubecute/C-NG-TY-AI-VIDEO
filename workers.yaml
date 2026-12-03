@@ -1,0 +1,37 @@
+# Thợ AI dùng chung cho mọi công ty. Prompt được gửi qua stdin.
+workers:
+  - id: claude1
+    kind: claude
+    label: "Claude Code (trưởng nhóm)"
+    command: ["claude", "-p", "--output-format", "text"]
+    limit_patterns: &limit
+      - "usage limit"
+      - "rate limit"
+      - "quota"
+      - "Individual quota reached"
+      - "limit reached"
+    reset_patterns: &reset
+      - "(?:try again at|mở lại|resets? at)\\s*(?P<time>\\d{1,2}:\\d{2})"
+    runs_per_5h: 40
+    runs_per_week: 400
+    timeout_seconds: 900
+
+  - id: chatgpt1
+    kind: codex
+    label: "ChatGPT (Codex CLI)"
+    command: ["codex", "exec", "--skip-git-repo-check", "-"]
+    limit_patterns: *limit
+    reset_patterns: *reset
+    runs_per_5h: 30
+    runs_per_week: 300
+    timeout_seconds: 900
+
+  - id: gemini1
+    kind: gemini
+    label: "Gemini CLI"
+    command: ["gemini", "-p", ""]   # prompt đọc từ stdin
+    limit_patterns: *limit
+    reset_patterns: *reset
+    runs_per_5h: 60
+    runs_per_week: 600
+    timeout_seconds: 900
