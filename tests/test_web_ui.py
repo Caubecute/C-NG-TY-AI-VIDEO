@@ -708,8 +708,22 @@ def test_posts_page_filters_and_actions(ui):
     assert outbox.get_post(ui.store, wait2) is not None
     with page.expect_response(lambda r: r.url.endswith("/api/bai-dang/huy")):
         r2.get_by_role("button", name="Bấm lần nữa để hủy").click()
-    assert outbox.get_post(ui.store, wait2) is None
+    assert outbox.get_post(ui.store, wait2).status == "huy"  # giữ dòng, không xếp lại
     sync_api.expect(r2).to_have_count(0, timeout=5000)
+    # lọc Đã hủy: bài vẫn đó, có nút Đăng lại
+    pg.locator("#loc-bai").get_by_role("button", name="Đã hủy").click()
+    r2 = pg.locator(f".bai-dong[data-id='{wait2}']")
+    sync_api.expect(r2).to_have_count(1, timeout=5000)
+    sync_api.expect(rows).to_have_count(1)
+    sync_api.expect(r2.locator(".bai-tt")).to_have_text("Đã hủy")
+    assert r2.get_by_role("button", name="Hủy").count() == 0
+    with page.expect_response(lambda r: r.url.endswith("/api/bai-dang/thu-lai")):
+        r2.get_by_role("button", name="Đăng lại").click()
+    assert outbox.get_post(ui.store, wait2).status == "cho"
+    sync_api.expect(pg.locator(".trong-rong")).to_have_text("Không có bài nào đã hủy.",
+                                                            timeout=5000)
+    pg.get_by_role("button", name="Chờ", exact=True).click()
+    sync_api.expect(pg.locator(f".bai-dong[data-id='{wait2}']")).to_have_count(1, timeout=5000)
 
     # Đánh dấu đã đăng: bấm hai lần
     r1 = pg.locator(f".bai-dong[data-id='{wait1}']")

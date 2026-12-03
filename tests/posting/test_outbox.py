@@ -496,10 +496,13 @@ def test_action_thu_lai_da_dang_huy(env, act):
     with pytest.raises(ActionError) as ei:
         act.huy_bai(b)  # đã đăng thì không hủy
     assert ei.value.status == 409
-    act.huy_bai(c)
-    assert get_post(env.store, c) is None
+    r = act.huy_bai(c)
+    assert get_post(env.store, c).status == "huy" and r["post"]["status"] == "huy"
     with pytest.raises(ActionError) as ei:
-        act.huy_bai(c)
+        act.huy_bai(c)  # đã hủy rồi
+    assert ei.value.status == 409
+    with pytest.raises(ActionError) as ei:
+        act.huy_bai(99999)
     assert ei.value.status == 404
     env.store._conn.execute("UPDATE posts SET status='dang_tai' WHERE id=?", (a,))
     env.store._conn.commit()
@@ -534,7 +537,9 @@ def test_routes(env):
         assert st_ == 200 and r["post"]["status"] == "da_dang"
         assert jreq(env, "POST", "/api/bai-dang/thu-lai", {"id": first})[0] == 409
         st_, r = jreq(env, "POST", "/api/bai-dang/huy", {"id": second})
-        assert st_ == 200 and r == {"ok": True}
+        assert st_ == 200 and r["post"]["status"] == "huy"
+        st_, r = jreq(env, "GET", "/api/bai-dang?status=huy")
+        assert st_ == 200 and [x["id"] for x in r["posts"]] == [second]
         # dữ liệu sai
         assert jreq(env, "POST", "/api/dang", {"pid": pid, "account_ids": "1"})[0] == 400
         assert jreq(env, "POST", "/api/dang", {"pid": pid, "account_ids": [True]})[0] == 400
@@ -571,6 +576,47 @@ def test_auto_post_queues_accounts_needing_relogin_too(env):
     assert [p.account_id for p in due_posts(env.store, now)] == [ok.id]  # chờ đăng nhập lại
     acc.set_status(env.store, bad.id, "ok")  # đăng nhập lại
     assert bad.id in [p.account_id for p in due_posts(env.store, now)]
+
+
+def test_cancelled_post_is_kept_and_never_requeued(env, act):
+    """Hủy giữ lại dòng (trạng thái `huy`): Đăng lại dự án / tự đăng không tạo lại bài đã hủy,
+    và bài đã hủy không bao giờ đến hạn."""
+    pid = _done_project(env, parts=2)
+    yt = acc.upsert_account(env.store, "youtube", "UC1", "Kênh")
+    tt = acc.upsert_account(env.store, "tiktok", "T1", "Tik")
+    ids = act.dang(pid, [yt.id])["ids"]
+    p2 = next(i for i in ids if get_post(env.store, i).file == "video/phan_02.mp4")
+    act.huy_bai(p2)
+    now = env.clock().timestamp()
+    # Chi tiết: YouTube vẫn được tick sẵn (tự đăng), thêm TikTok rồi bấm Đăng
+    r = act.dang(pid, [yt.id, tt.id])
+    assert all(get_post(env.store, i).account_id == tt.id for i in r["ids"])
+    yt_posts = [(x.file, x.status) for x in list_posts(env.store) if x.account_id == yt.id]
+    assert sorted(yt_posts) == [("video/ban_dai.mp4", "cho"), ("video/phan_01.mp4", "cho"),
+                                ("video/phan_02.mp4", "huy")]
+    assert enqueue_project(pid, [yt.id], env.store, now + 10, 3) == []
+    for t in (now, now + 100 * H):
+        assert p2 not in [x.id for x in due_posts(env.store, t)]
+    respace_overdue(env.store, now + 100 * H, 3)
+    assert get_post(env.store, p2).status == "huy"
+    assert [x["id"] for x in act.bai_dang("huy")["posts"]] == [p2]
+    assert p2 not in [x["id"] for x in act.bai_dang("cho")["posts"]]
+
+
+def test_cancelled_post_can_be_restored_or_marked_posted(env, act):
+    pid = _done_project(env, parts=1)
+    yt = acc.upsert_account(env.store, "youtube", "UC1", "Kênh")
+    a, b = act.dang(pid, [yt.id])["ids"]
+    act.huy_bai(a)
+    act.huy_bai(b)
+    before = get_post(env.store, b).scheduled_at
+    act.thu_lai_bai(b)  # "Đăng lại": về hàng chờ, chính dòng đó, giữ giờ hẹn (Phần 1 sau 3 h)
+    pb = get_post(env.store, b)
+    assert (pb.status, pb.attempts, pb.error, pb.scheduled_at) == ("cho", 0, None, before)
+    act.huy_bai(b)
+    act.danh_dau_da_dang(b, "https://youtu.be/x")  # đã tự đăng tay rồi
+    assert get_post(env.store, b).status == "da_dang"
+    assert len(list_posts(env.store)) == 2
 
 
 def test_later_part_waits_while_earlier_in_backoff(st, secrets):

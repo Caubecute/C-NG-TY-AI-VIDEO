@@ -409,6 +409,7 @@ main { padding: 16px 24px 32px; }
 .bai-tt.tt-dang_tai { background: #fff6d6; color: #8a6d00; }
 .bai-tt.tt-da_dang { background: var(--xanh-nen); color: #17803f; }
 .bai-tt.tt-loi { background: var(--do-nen); color: #b33030; }
+.bai-tt.tt-huy { background: #eef0f3; color: #59606b; }
 .bai-nut { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
 
 /* ---------------------------------------------------------------- chi tiết: mục Đăng */

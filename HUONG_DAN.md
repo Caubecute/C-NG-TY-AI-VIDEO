@@ -272,7 +272,7 @@ Thanh trên cùng có bốn trang: **Tổng quan**, **Đăng bài**, **Tài kho�
 
 ### Theo dõi bài đăng
 
-Trang **Đăng bài** có bốn nút lọc: **Chờ**, **Đang tải**, **Đã đăng**, **Lỗi** (hiện số bài lỗi nếu có). Bài đã đăng có liên kết **Xem bài đăng ↗**. Trạng thái bài: Chờ đăng → Đang tải lên → Đã đăng, hoặc Lỗi. Lỗi tạm thời (mạng rớt, nền tảng bận) tự thử lại sau 5 phút, 30 phút, 2 giờ (tối đa 3 lần); lỗi vĩnh viễn (video bị từ chối, quyền sai...) dừng ngay, kèm lý do ở dòng bài.
+Trang **Đăng bài** có năm nút lọc: **Chờ**, **Đang tải**, **Đã đăng**, **Lỗi** (hiện số bài lỗi nếu có), **Đã hủy**. Bài đã đăng có liên kết **Xem bài đăng ↗**. Trạng thái bài: Chờ đăng → Đang tải lên → Đã đăng, hoặc Lỗi; bài bạn bấm **Hủy** thành **Đã hủy** (vẫn giữ lại, nên bấm Đăng lần nữa cho dự án đó hay tự đăng cũng không tạo lại bài này; muốn đăng thì lọc **Đã hủy**, bấm **Đăng lại**). Lỗi tạm thời (mạng rớt, nền tảng bận) tự thử lại sau 5 phút, 30 phút, 2 giờ (tối đa 3 lần); lỗi vĩnh viễn (video bị từ chối, quyền sai...) dừng ngay, kèm lý do ở dòng bài.
 
 Video TikTok đăng ở chế độ riêng tư thường **không có liên kết** "Xem bài đăng" (chưa có địa chỉ công khai); vào app TikTok để xem.
 
@@ -287,7 +287,7 @@ Video TikTok đăng ở chế độ riêng tư thường **không có liên kế
 1. Mở kênh/Trang/tài khoản đó trên YouTube, TikTok, Facebook hoặc Instagram, xem video đã có chưa.
 2. **Đã có**: ở trang **Đăng bài**, lọc **Lỗi**, bấm **Đánh dấu đã đăng** (bấm lần nữa để xác nhận).
 3. **Chưa có**: bấm **Thử lại**; bài quay về Chờ và đăng ở lượt tới.
-4. Không muốn đăng bài này nữa: bấm **Hủy** (bấm lần nữa để xác nhận).
+4. Không muốn đăng bài này nữa: bấm **Hủy** (bấm lần nữa để xác nhận). Bài chuyển sang **Đã hủy** và không bao giờ tự đăng lại.
 
 **"Đã đạt giới hạn đăng trong ngày — sẽ thử lại sau"**: nền tảng giới hạn số video mỗi ngày (YouTube có hạn mức API hằng ngày; TikTok/Instagram cũng giới hạn). Không cần làm gì, bài tự thử lại sau nửa đêm.
 

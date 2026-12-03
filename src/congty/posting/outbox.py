@@ -1,7 +1,8 @@
 """Hàng chờ đăng (bảng `posts`): tạo bài theo dự án, hẹn giờ giãn cách, xử lý bài đến hạn.
 
-Trạng thái: `cho` → `dang_tai` → `da_dang` | `loi`. Mỗi (dự án, tài khoản, tệp) chỉ có một dòng;
-Thử lại dùng lại chính dòng đó. Lỗi tạm thời thử lại sau 5 phút, 30 phút, 2 giờ (tối đa 3 lần
+Trạng thái: `cho` → `dang_tai` → `da_dang` | `loi`; chủ dự án hủy bài `cho`/`loi` → `huy` (giữ dòng
+để Đăng lại dự án / tự đăng không tạo lại bài đã hủy). Mỗi (dự án, tài khoản, tệp) chỉ có một
+dòng; Thử lại dùng lại chính dòng đó. Lỗi tạm thời thử lại sau 5 phút, 30 phút, 2 giờ (tối đa 3 lần
 thử lại); lỗi vĩnh viễn dừng ngay. Tài khoản cần đăng nhập lại: bài giữ `cho`, không tốn lượt.
 Hết hạn mức đăng trong ngày (`PlatformError.retry_after`): hẹn lại sau đó, không tốn lượt.
 Thời gian là số giây epoch do người gọi truyền vào (đồng hồ của engine) để test điều khiển được."""
@@ -21,7 +22,7 @@ from . import oauth
 from .http import PlatformError
 from .platforms import PLATFORMS
 
-STATUSES = ("cho", "dang_tai", "da_dang", "loi")
+STATUSES = ("cho", "dang_tai", "da_dang", "loi", "huy")
 KINDS = ("video", "short", "reel", "page_video")
 BACKOFF = (300.0, 1800.0, 7200.0)  # 5 phút, 30 phút, 2 giờ
 MAX_RETRIES = len(BACKOFF)

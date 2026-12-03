@@ -9,11 +9,11 @@ const BADGE = { claude: "C", codex: "G", chatgpt: "G", gemini: "Ge" };
 const LABEL_MAX = 34;
 const PAGES = ["tong-quan", "dang-bai", "tai-khoan", "cai-dat"];
 const PLATFORM_VI = { youtube: "YouTube", tiktok: "TikTok", facebook: "Facebook", instagram: "Instagram" };
-const POST_STATUS_VI = { cho: "Chờ đăng", dang_tai: "Đang tải lên", da_dang: "Đã đăng", loi: "Lỗi" };
+const POST_STATUS_VI = { cho: "Chờ đăng", dang_tai: "Đang tải lên", da_dang: "Đã đăng", loi: "Lỗi", huy: "Đã hủy" };
 const KIND_VI = { video: "Video dài", short: "Shorts", reel: "Reels", page_video: "Video trên Trang" };
 const EMPTY_POSTS = {
   cho: "Không có bài nào đang chờ đăng.", dang_tai: "Không có bài nào đang tải lên.",
-  da_dang: "Chưa có bài nào đã đăng.", loi: "Không có bài lỗi.",
+  da_dang: "Chưa có bài nào đã đăng.", loi: "Không có bài lỗi.", huy: "Không có bài nào đã hủy.",
 };
 /* Mỗi thẻ là một ứng dụng; Facebook và Instagram dùng chung ứng dụng Meta. */
 const APP_GROUPS = [
@@ -1205,10 +1205,14 @@ function postRow(x, hint) {
   if (x.status === "loi") {
     btns.append(button("Thử lại", "nho xanh", () => retryPost(row, x)));
   }
+  if (x.status === "huy") {
+    btns.append(button("Đăng lại", "nho xanh", () => restorePost(row, x)));
+  }
+  if (x.status === "cho" || x.status === "loi" || x.status === "huy") {
+    btns.append(confirmButton("Đánh dấu đã đăng", "nho", "da-dang:" + x.id, () => markPosted(row, x), "Bấm lần nữa để xác nhận"));
+  }
   if (x.status === "cho" || x.status === "loi") {
-    btns.append(
-      confirmButton("Đánh dấu đã đăng", "nho", "da-dang:" + x.id, () => markPosted(row, x), "Bấm lần nữa để xác nhận"),
-      confirmButton("Hủy", "nho nguy", "huy:" + x.id, () => cancelPost(row, x), "Bấm lần nữa để hủy"));
+    btns.append(confirmButton("Hủy", "nho nguy", "huy:" + x.id, () => cancelPost(row, x), "Bấm lần nữa để hủy"));
   }
   row.append(platformBadge(x.platform), main, when, el("span", "bai-tt tt-" + x.status, POST_STATUS_VI[x.status] || x.status), btns);
   return row;
@@ -1217,6 +1221,11 @@ function postRow(x, hint) {
 async function retryPost(row, x) {
   const out = await act(row, "/api/bai-dang/thu-lai", { id: x.id }, true);
   if (out) toast("Đã đưa bài vào hàng chờ, sẽ đăng ở lượt tới");
+}
+
+async function restorePost(row, x) {
+  const out = await act(row, "/api/bai-dang/thu-lai", { id: x.id }, true);
+  if (out) toast("Đã đưa bài trở lại hàng chờ");
 }
 
 async function markPosted(row, x) {
@@ -1303,7 +1312,7 @@ async function submitDang(pid, sec, list, mini) {
   const out = await act(sec, "/api/dang", { pid: pid, account_ids: ids });
   if (!out) return;
   const n = (out.ids || []).length;
-  toast(n ? "Đã xếp " + n + " bài vào hàng chờ đăng" : "Các bài này đã có trong hàng chờ, không tạo thêm");
+  toast(n ? "Đã xếp " + n + " bài vào hàng chờ đăng" : "Các bài này đã có (hoặc đã hủy), không tạo thêm — bài đã hủy: trang Đăng bài, lọc Đã hủy, bấm Đăng lại");
   renderMiniPosts(mini, out.posts || []);
 }
 

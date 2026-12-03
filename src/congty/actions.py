@@ -307,16 +307,20 @@ class Actions:
                           for x in _outbox.list_posts(self.store, status, pid)]}
 
     def thu_lai_bai(self, post_id: int) -> dict:
-        """Bài lỗi → chờ, đếm lại từ đầu, đăng ngay ở lượt tới (dùng lại chính dòng đó)."""
+        """Bài lỗi (Thử lại: đến hạn ngay) hoặc đã hủy (Đăng lại: giữ giờ hẹn cũ, trễ thì đăng
+        ở lượt tới) → chờ, đếm lại từ đầu, dùng lại chính dòng đó; vẫn theo giãn cách."""
         with self._lock:
             p = self._bai(post_id)
-            if p.status != "loi":
-                raise ActionError(f"Bài #{post_id} không bị lỗi, chỉ thử lại được bài lỗi", 409)
+            if p.status not in ("loi", "huy"):
+                raise ActionError(f"Bài #{post_id} không bị lỗi hay bị hủy, không thử lại được",
+                                  409)
             now = self.engine.clock().timestamp()
             with self.store._conn:
                 cur = self.store._conn.execute(
                     "UPDATE posts SET status='cho', attempts=0, next_try_at=NULL, error=NULL,"
-                    " scheduled_at=MIN(scheduled_at, ?) WHERE id=? AND status='loi'",
+                    # bài hủy giữ giờ hẹn (Phần sau không vượt lên trước Phần trước)
+                    " scheduled_at=CASE WHEN status='loi' THEN MIN(scheduled_at, ?)"
+                    " ELSE scheduled_at END WHERE id=? AND status IN ('loi','huy')",
                     (now, post_id))
             if not cur.rowcount:
                 raise ActionError(f"Bài #{post_id} vừa đổi trạng thái, thử lại sau", 409)
@@ -331,25 +335,31 @@ class Actions:
             raise ActionError("Đường dẫn bài đăng phải bắt đầu bằng https:// hoặc http://", 400)
         with self._lock:
             p = self._bai(post_id)
-            if p.status not in ("cho", "loi"):
+            if p.status not in ("cho", "loi", "huy"):
                 raise ActionError(f"Bài #{post_id} đang tải hoặc đã đăng, không đánh dấu được",
                                   409)
             with self.store._conn:
                 cur = self.store._conn.execute(
                     "UPDATE posts SET status='da_dang', url=COALESCE(?, url), error=NULL,"
-                    " next_try_at=NULL WHERE id=? AND status IN ('cho','loi')", (url, post_id))
+                    " next_try_at=NULL WHERE id=? AND status IN ('cho','loi','huy')",
+                    (url, post_id))
             if not cur.rowcount:
                 raise ActionError(f"Bài #{post_id} vừa đổi trạng thái, thử lại sau", 409)
             return {"post": self._post_dict(self._bai(post_id))}
 
     def huy_bai(self, post_id: int) -> dict:
+        """Hủy mềm: giữ dòng với trạng thái `huy` (khóa duy nhất dự án/tài khoản/tệp vẫn còn),
+        nên Đăng lại dự án hay tự đăng không xếp lại bài này. Đăng lại: thu_lai_bai."""
         with self._lock:
             p = self._bai(post_id)
+            if p.status == "huy":
+                raise ActionError(f"Bài #{post_id} đã hủy rồi", 409)
             if p.status not in ("cho", "loi"):
                 raise ActionError(f"Bài #{post_id} đang tải hoặc đã đăng, không hủy được", 409)
             with self.store._conn:
                 cur = self.store._conn.execute(
-                    "DELETE FROM posts WHERE id=? AND status IN ('cho','loi')", (post_id,))
+                    "UPDATE posts SET status='huy', next_try_at=NULL"
+                    " WHERE id=? AND status IN ('cho','loi')", (post_id,))
             if not cur.rowcount:
                 raise ActionError(f"Bài #{post_id} vừa đổi trạng thái, thử lại sau", 409)
-        return {"ok": True}
+            return {"post": self._post_dict(self._bai(post_id))}
