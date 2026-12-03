@@ -8,69 +8,136 @@
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-<header class="thanh-tren">
-  <div class="cong-ty">
-    <h1 id="ten-cong-ty">Công ty AI</h1>
-    <div id="cong-ty-khac" class="cong-ty-khac" hidden></div>
+<header id="thanh-tren" class="thanh-tren">
+  <div class="hang-tren">
+    <div class="cong-ty">
+      <h1 id="ten-cong-ty">Công ty AI</h1>
+      <div id="cong-ty-khac" class="cong-ty-khac" hidden></div>
+    </div>
+    <div id="dem" class="dem" aria-live="polite">
+      <span class="dem-muc xanh"><i class="cham"></i><b id="dem-dang-lam">0</b> đang làm</span>
+      <span class="dem-muc cam"><i class="cham"></i><b id="dem-ranh">0</b> rảnh tay</span>
+      <span class="dem-muc do"><i class="cham"></i><b id="dem-het">0</b> hết hạn mức</span>
+    </div>
+    <div class="dieu-khien">
+      <label class="o-chon"><span class="o-chon-chu">Chế độ mặc định</span>
+        <select id="che-do-mac-dinh" aria-label="Chế độ mặc định" title="Chế độ mặc định">
+          <option value="step">step · duyệt ý tưởng và truyện</option>
+          <option value="final">final · chỉ duyệt video</option>
+          <option value="auto">auto · không duyệt</option>
+        </select>
+      </label>
+      <label class="cong-tac" title="Bật/tắt lịch tự giao việc">
+        <span>Lịch</span>
+        <input type="checkbox" id="lich" role="switch">
+        <span class="cong-tac-nen" aria-hidden="true"></span>
+        <span id="lich-chu" class="cong-tac-chu">tắt</span>
+      </label>
+      <button type="button" id="nut-giao" class="nut chinh">+ Giao việc mới</button>
+    </div>
   </div>
-  <div id="dem" class="dem" aria-live="polite">
-    <span class="dem-muc xanh"><i class="cham"></i><b id="dem-dang-lam">0</b> đang làm</span>
-    <span class="dem-muc cam"><i class="cham"></i><b id="dem-ranh">0</b> rảnh tay</span>
-    <span class="dem-muc do"><i class="cham"></i><b id="dem-het">0</b> hết hạn mức</span>
-  </div>
-  <div class="dieu-khien">
-    <label class="o-chon">Chế độ mặc định
-      <select id="che-do-mac-dinh">
-        <option value="step">step · duyệt ý tưởng và truyện</option>
-        <option value="final">final · chỉ duyệt video</option>
-        <option value="auto">auto · không duyệt</option>
-      </select>
-    </label>
-    <label class="cong-tac" title="Bật/tắt lịch tự giao việc">
-      <span>Lịch</span>
-      <input type="checkbox" id="lich" role="switch">
-      <span class="cong-tac-nen" aria-hidden="true"></span>
-      <span id="lich-chu" class="cong-tac-chu">tắt</span>
-    </label>
-    <button type="button" id="nut-giao" class="nut chinh">+ Giao việc mới</button>
-  </div>
+  <nav class="trang-nav" aria-label="Các trang">
+    <a href="#tong-quan" data-trang="tong-quan">Tổng quan</a>
+    <a href="#dang-bai" data-trang="dang-bai">Đăng bài</a>
+    <a href="#tai-khoan" data-trang="tai-khoan">Tài khoản</a>
+    <a href="#cai-dat" data-trang="cai-dat">Cài đặt</a>
+  </nav>
 </header>
 
 <div id="mat-ket-noi" class="bang-loi" role="alert" hidden>Mất kết nối với phuc-vu — đang thử lại…</div>
 <div id="thong-bao" class="thong-bao" role="status" aria-live="polite"></div>
 
 <main>
-  <section id="so-do" class="khung">
-    <div class="khung-dau">
-      <h2>SƠ ĐỒ NHÓM <span class="nhat">· trực tiếp</span></h2>
-      <div class="chu-giai">
-        <span><i class="vach xanh"></i>giao việc</span>
-        <span><i class="vach lam"></i>báo cáo</span>
-        <span><i class="vach cam"></i>rảnh tay</span>
-        <span><i class="vach do"></i>hết hạn mức</span>
+  <div id="trang-tong-quan" class="trang">
+    <section id="so-do" class="khung">
+      <div class="khung-dau">
+        <h2>SƠ ĐỒ NHÓM <span class="nhat">· trực tiếp</span></h2>
+        <div class="chu-giai">
+          <span><i class="vach xanh"></i>giao việc</span>
+          <span><i class="vach lam"></i>báo cáo</span>
+          <span><i class="vach cam"></i>rảnh tay</span>
+          <span><i class="vach do"></i>hết hạn mức</span>
+        </div>
       </div>
-    </div>
-    <div id="so-do-than" class="so-do-than">
-      <svg id="duong-noi" aria-hidden="true"></svg>
-      <div class="cot-trai"><div id="truong-nhom" class="the-truong-nhom"></div></div>
-      <div class="cot-giua"></div>
-      <div id="tho" class="cot-phai"></div>
-    </div>
-  </section>
-
-  <section id="cho-duyet" class="khung" hidden>
-    <div class="khung-dau"><h2>CHỜ DUYỆT</h2></div>
-    <div id="cho-duyet-ds" class="cho-duyet-ds"></div>
-  </section>
-
-  <div class="hang-duoi">
-    <section id="du-an" class="khung">
-      <div class="khung-dau"><h2>DỰ ÁN</h2></div>
-      <div id="du-an-ds" class="du-an-ds"></div>
+      <div id="so-do-than" class="so-do-than">
+        <svg id="duong-noi" aria-hidden="true"></svg>
+        <div class="cot-trai"><div id="truong-nhom" class="the-truong-nhom"></div></div>
+        <div class="cot-giua"></div>
+        <div id="tho" class="cot-phai"></div>
+      </div>
     </section>
-    <section id="nhat-ky" class="khung">
-      <div class="khung-dau"><h2>NHẬT KÝ <span class="nhat">· mới nhất trên cùng</span></h2></div>
-      <ol id="nhat-ky-ds" class="nhat-ky-ds"></ol>
+
+    <section id="cho-duyet" class="khung" hidden>
+      <div class="khung-dau"><h2>CHỜ DUYỆT</h2></div>
+      <div id="cho-duyet-ds" class="cho-duyet-ds"></div>
+    </section>
+
+    <div class="hang-duoi">
+      <section id="du-an" class="khung">
+        <div class="khung-dau"><h2>DỰ ÁN</h2></div>
+        <div id="du-an-ds" class="du-an-ds"></div>
+      </section>
+      <section id="nhat-ky" class="khung">
+        <div class="khung-dau"><h2>NHẬT KÝ <span class="nhat">· mới nhất trên cùng</span></h2></div>
+        <ol id="nhat-ky-ds" class="nhat-ky-ds"></ol>
+      </section>
+    </div>
+  </div>
+
+  <div id="trang-dang-bai" class="trang" hidden>
+    <section class="khung">
+      <div class="khung-dau"><h2>ĐĂNG BÀI</h2></div>
+      <div class="trang-trong">
+        <div class="trang-trong-chu">Sẽ có ở bước sau</div>
+        <div class="nhat">Lịch đăng video lên YouTube, TikTok, Facebook và Instagram sẽ hiện ở đây.</div>
+      </div>
+    </section>
+  </div>
+
+  <div id="trang-tai-khoan" class="trang" hidden>
+    <section class="khung">
+      <div class="khung-dau"><h2>TÀI KHOẢN</h2></div>
+      <div class="trang-trong">
+        <div class="trang-trong-chu">Sẽ có ở bước sau</div>
+        <div class="nhat">Các tài khoản mạng xã hội đã kết nối sẽ hiện ở đây.</div>
+      </div>
+    </section>
+  </div>
+
+  <div id="trang-cai-dat" class="trang" hidden>
+    <section class="khung cai-dat">
+      <div class="khung-dau"><h2>CÀI ĐẶT</h2><span class="nhat">tự lưu khi đổi</span></div>
+      <div class="cai-dat-dong">
+        <div class="cai-dat-ten">
+          <div class="cai-dat-nhan">Nhạc nền</div>
+          <div class="cai-dat-ghi">Trộn nhạc nhẹ dưới giọng kể khi làm video. Nhạc lấy từ thư mục <code>nhac</code> của công ty.</div>
+        </div>
+        <label class="cong-tac" title="Bật/tắt nhạc nền">
+          <input type="checkbox" id="nhac-nen" role="switch" aria-label="Nhạc nền">
+          <span class="cong-tac-nen" aria-hidden="true"></span>
+          <span id="nhac-nen-chu" class="cong-tac-chu">bật</span>
+        </label>
+      </div>
+      <div class="cai-dat-dong">
+        <div class="cai-dat-ten">
+          <label class="cai-dat-nhan" for="am-luong-nhac">Âm lượng nhạc (dB)</label>
+          <div class="cai-dat-ghi">So với giọng kể: -40 gần như không nghe, 0 to bằng giọng. Mặc định -18.</div>
+        </div>
+        <div class="cai-dat-o">
+          <input type="range" id="am-luong-nhac" min="-40" max="0" step="1" value="-18">
+          <output id="am-luong-nhac-so" for="am-luong-nhac">-18 dB</output>
+        </div>
+      </div>
+      <div class="cai-dat-dong">
+        <div class="cai-dat-ten">
+          <label class="cai-dat-nhan" for="khoang-cach-dang">Khoảng cách đăng (giờ)</label>
+          <div class="cai-dat-ghi">Video dài đăng ngay; các phần đăng lần lượt Phần 1, Phần 2, … cách nhau bấy nhiêu giờ. Từ 0 đến 48, mặc định 3.</div>
+        </div>
+        <div class="cai-dat-o">
+          <input type="number" id="khoang-cach-dang" min="0" max="48" step="0.5" value="3" inputmode="decimal">
+          <span class="nhat">giờ</span>
+        </div>
+      </div>
     </section>
   </div>
 </main>

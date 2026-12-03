@@ -114,8 +114,9 @@ def test_enabling_schedule_writes_baseline_and_no_catch_up(env):
 def test_cai_dat(env):
     act = Actions(env.engine, env.store)
     s = act.cai_dat(default_mode="final", schedule_enabled=True)
-    assert s == {"default_mode": "final", "schedule_enabled": True}
-    assert act.cai_dat(schedule_enabled=False) == {"default_mode": "final", "schedule_enabled": False}
+    assert s["default_mode"] == "final" and s["schedule_enabled"] is True
+    s = act.cai_dat(schedule_enabled=False)
+    assert s["default_mode"] == "final" and s["schedule_enabled"] is False
     assert env.store.get_setting("schedule_enabled") == "0"
     assert _err(act.cai_dat, default_mode="lung tung").status == 400
 
@@ -162,3 +163,59 @@ def test_bo_error_project_directly(env):
     env.store.set_project(pid, status="error", error="hỏng")
     assert act.bo(pid) == {"ok": True}
     assert env.store.get_project(pid).status == "dropped"
+
+
+def test_cai_dat_music_and_spacing_defaults(env):
+    act = Actions(env.engine, env.store)
+    s = act.cai_dat()
+    assert s["music_enabled"] is True
+    assert s["music_volume_db"] == -18.0
+    assert s["khoang_cach_dang_gio"] == 3.0
+
+
+def test_cai_dat_music_and_spacing_saved_as_strings(env):
+    act = Actions(env.engine, env.store)
+    s = act.cai_dat(music_enabled=False, music_volume_db=-25, khoang_cach_dang_gio=4.5)
+    assert s["music_enabled"] is False
+    assert s["music_volume_db"] == -25.0 and isinstance(s["music_volume_db"], float)
+    assert s["khoang_cach_dang_gio"] == 4.5
+    assert env.store.get_setting("music_enabled") == "0"
+    assert float(env.store.get_setting("music_volume_db")) == -25.0
+    assert float(env.store.get_setting("khoang_cach_dang_gio")) == 4.5
+    act.cai_dat(music_enabled=True, music_volume_db=0, khoang_cach_dang_gio=0)
+    assert env.store.get_setting("music_enabled") == "1"
+    assert act.cai_dat(music_volume_db=-40)["music_volume_db"] == -40.0
+    assert act.cai_dat(khoang_cach_dang_gio=48)["khoang_cach_dang_gio"] == 48.0
+
+
+@pytest.mark.parametrize("bad", [-40.5, 0.1, 5, float("nan"), float("inf")])
+def test_cai_dat_volume_out_of_range(env, bad):
+    act = Actions(env.engine, env.store)
+    e = _err(act.cai_dat, music_volume_db=bad)
+    assert e.status == 400 and str(e) == "Âm lượng nhạc phải từ -40 đến 0 dB"
+    assert env.store.get_setting("music_volume_db") is None
+
+
+@pytest.mark.parametrize("bad", [-1, 48.5, float("nan")])
+def test_cai_dat_spacing_out_of_range(env, bad):
+    act = Actions(env.engine, env.store)
+    e = _err(act.cai_dat, khoang_cach_dang_gio=bad)
+    assert e.status == 400 and "0 đến 48" in str(e)
+    assert env.store.get_setting("khoang_cach_dang_gio") is None
+
+
+def test_cai_dat_invalid_value_saves_nothing(env):
+    act = Actions(env.engine, env.store)
+    _err(act.cai_dat, default_mode="final", music_enabled=False, music_volume_db=3)
+    assert env.store.get_setting("default_mode") is None
+    assert env.store.get_setting("music_enabled") is None
+
+
+def test_snapshot_settings_tolerates_bad_stored_values(env):
+    from congty.snapshot import snapshot
+    env.store.set_setting("music_volume_db", "ồn")
+    env.store.set_setting("khoang_cach_dang_gio", "")
+    env.store.set_setting("music_enabled", "0")
+    st = snapshot(env.engine, env.store, env.clock())["settings"]
+    assert st["music_enabled"] is False
+    assert st["music_volume_db"] == -18.0 and st["khoang_cach_dang_gio"] == 3.0

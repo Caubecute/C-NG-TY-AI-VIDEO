@@ -321,6 +321,22 @@ def make_server(company, workers, db_path: Path, wake: threading.Event,
                 raise _BadRequest()
             return v
 
+        @staticmethod
+        def _opt_bool(d: dict, key: str) -> bool | None:
+            v = d.get(key)
+            if v is not None and not isinstance(v, bool):
+                raise _BadRequest()
+            return v
+
+        @staticmethod
+        def _opt_num(d: dict, key: str) -> float | None:
+            v = d.get(key)
+            if v is None:
+                return None
+            if isinstance(v, bool) or not isinstance(v, (int, float)):
+                raise _BadRequest()
+            return float(v)
+
         def do_POST(self) -> None:
             if not self._host_ok():
                 return
@@ -353,10 +369,12 @@ def make_server(company, workers, db_path: Path, wake: threading.Event,
                 elif path == "/api/thu-lai":
                     out = actions.thu_lai(self._int(d, "pid"))
                 elif path == "/api/cai-dat":
-                    sch = d.get("schedule_enabled")
-                    if sch is not None and not isinstance(sch, bool):
-                        raise _BadRequest()
-                    out = actions.cai_dat(self._opt_str(d, "default_mode"), sch)
+                    out = actions.cai_dat(
+                        self._opt_str(d, "default_mode"),
+                        self._opt_bool(d, "schedule_enabled"),
+                        music_enabled=self._opt_bool(d, "music_enabled"),
+                        music_volume_db=self._opt_num(d, "music_volume_db"),
+                        khoang_cach_dang_gio=self._opt_num(d, "khoang_cach_dang_gio"))
                 else:  # /api/mo
                     pid = self._int(d, "pid")
                     p = actions._project(pid)

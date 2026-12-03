@@ -117,6 +117,32 @@ def test_cai_dat(srv):
     assert st == 200 and r["default_mode"] == "auto" and r["schedule_enabled"] is False
 
 
+def test_cai_dat_music_and_spacing(srv):
+    st, r = jreq(srv, "POST", "/api/cai-dat",
+                 {"music_enabled": False, "music_volume_db": -24.5, "khoang_cach_dang_gio": 6})
+    assert st == 200
+    assert r["music_enabled"] is False and r["music_volume_db"] == -24.5
+    assert r["khoang_cach_dang_gio"] == 6.0
+    _, data = jreq(srv, "GET", "/api/trang-thai")
+    s = data["settings"]
+    assert s["music_enabled"] is False and s["music_volume_db"] == -24.5
+    assert s["khoang_cach_dang_gio"] == 6.0
+
+
+def test_cai_dat_validation(srv):
+    st, r = jreq(srv, "POST", "/api/cai-dat", {"music_volume_db": -41})
+    assert st == 400 and r["loi"] == "Âm lượng nhạc phải từ -40 đến 0 dB"
+    st, r = jreq(srv, "POST", "/api/cai-dat", {"khoang_cach_dang_gio": 49})
+    assert st == 400 and "0 đến 48" in r["loi"]
+    for body in ({"music_enabled": "1"}, {"music_enabled": 1}, {"music_volume_db": "-10"},
+                 {"music_volume_db": True}, {"khoang_cach_dang_gio": "3"},
+                 {"schedule_enabled": "x"}):
+        st, r = jreq(srv, "POST", "/api/cai-dat", body)
+        assert st == 400 and r["loi"] == "Dữ liệu gửi lên không hợp lệ", body
+    for key in ("music_enabled", "music_volume_db", "khoang_cach_dang_gio"):
+        assert srv.store.get_setting(key) is None
+
+
 def test_file_serving_traversal_blocked(srv):
     pid, folder = make_project_with_file(srv)
     assert req(srv, "GET", f"/tep/{pid}/a.bin")[0] == 200

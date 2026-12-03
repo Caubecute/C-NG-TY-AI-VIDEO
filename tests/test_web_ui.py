@@ -224,3 +224,275 @@ def test_error_project_can_be_dropped_with_second_click(ui):
     assert dialogs == []
     assert ui.errors == []
     assert "confirm(" not in (ROOT / "src/congty/web/static/app.js").read_text(encoding="utf-8")
+
+
+def _polls(page):
+    """Đếm số lần làm mới /api/trang-thai đã xong."""
+    seen = []
+    page.on("response", lambda r: seen.append(1) if r.url.endswith("/api/trang-thai") else None)
+    return seen
+
+
+def _wait_polls(page, seen, n, timeout=10.0):
+    start = len(seen)
+    end = time.time() + timeout
+    while len(seen) < start + n and time.time() < end:
+        page.wait_for_timeout(100)
+    assert len(seen) >= start + n
+
+
+def test_edges_not_rebuilt_between_polls(ui):
+    """Dữ liệu không đổi thì giữ nguyên phần tử: không nháy, không dựng lại."""
+    page = ui.page
+    seen = _polls(page)
+    page.goto(ui.url)
+    path_sel = "svg#duong-noi path.lien-ket[data-to='gemini1']"
+    sync_api.expect(page.locator(path_sel)).to_have_count(1, timeout=5000)
+    page.evaluate("""() => {
+        document.querySelector("svg#duong-noi path.lien-ket[data-to='gemini1']").__giu = 1;
+        document.querySelector("svg#duong-noi path.dung[data-to='chatgpt1']").__giu = 1;
+        document.querySelector("svg#duong-noi .nhan[data-to='gemini1']").__giu = 1;
+        document.querySelector(".the-tho[data-id='gemini1']").__giu = 1;
+        document.querySelector(".the-tho[data-id='gemini1'] .thanh-day").__giu = 1;
+        document.querySelector("#truong-nhom .trang-thai").__giu = 1;
+    }""")
+    _wait_polls(page, seen, 2)
+    kept = page.evaluate("""() => [
+        document.querySelector("svg#duong-noi path.lien-ket[data-to='gemini1']").__giu,
+        document.querySelector("svg#duong-noi path.dung[data-to='chatgpt1']").__giu,
+        document.querySelector("svg#duong-noi .nhan[data-to='gemini1']").__giu,
+        document.querySelector(".the-tho[data-id='gemini1']").__giu,
+        document.querySelector(".the-tho[data-id='gemini1'] .thanh-day").__giu,
+        document.querySelector("#truong-nhom .trang-thai").__giu]""")
+    assert kept == [1, 1, 1, 1, 1, 1]
+    assert page.locator(path_sel).count() == 1
+
+    # thợ hết việc → đường giao biến mất, thẻ cũ được cập nhật tại chỗ
+    ws = ui.store.worker_state("gemini1")
+    ws.busy_project = None
+    ws.busy_label = None
+    ws.busy_since = None
+    ui.store.save_worker_state(ws)
+    sync_api.expect(page.locator(path_sel)).to_have_count(0, timeout=5000)
+    sync_api.expect(page.locator(".the-tho[data-id='gemini1']")).to_contain_text("rảnh tay")
+    assert page.evaluate("document.querySelector(\".the-tho[data-id='gemini1']\").__giu") == 1
+    assert page.locator("svg#duong-noi .nhan").count() == 0
+    assert ui.errors == []
+
+
+def test_hung_server_shows_banner(ui, monkeypatch):
+    """Máy chủ treo (không trả lời) → sau 5 s bỏ chờ và hiện băng đỏ, nằm ngay dưới thanh trên."""
+    from congty.web import server as server_mod
+    real = server_mod.snapshot
+    release = threading.Event()
+    hang = threading.Event()
+
+    def slow(*a, **k):
+        if hang.is_set():
+            release.wait(8)
+        return real(*a, **k)
+    monkeypatch.setattr(server_mod, "snapshot", slow)
+    page = ui.page
+    page.set_viewport_size({"width": 1280, "height": 500})
+    page.goto(ui.url)
+    sync_api.expect(page.locator("#truong-nhom")).to_contain_text("Trưởng nhóm", timeout=5000)
+    banner = page.locator("#mat-ket-noi")
+    assert banner.is_hidden()
+    with page.expect_request(lambda r: r.url.endswith("/api/trang-thai"), timeout=5000):
+        hang.set()
+    t0 = time.time()
+    sync_api.expect(banner).to_be_visible(timeout=7000)
+    assert 4.0 < time.time() - t0 < 7.0
+    # cuộn xuống: băng đỏ không bị thanh trên che
+    page.mouse.wheel(0, 600)
+    page.wait_for_timeout(300)
+    head = page.locator("header").bounding_box()
+    box = banner.bounding_box()
+    assert page.evaluate("window.scrollY") > 0
+    assert box["y"] >= head["y"] + head["height"] - 1
+    assert box["y"] <= head["y"] + head["height"] + 2
+    # máy chủ hết treo → băng đỏ tự tắt
+    release.set()
+    hang.clear()
+    sync_api.expect(banner).to_be_hidden(timeout=6000)
+
+
+def test_nav_tabs(ui):
+    page = ui.page
+    page.goto(ui.url)
+    nav = page.locator("nav.trang-nav")
+    names = [t.strip() for t in nav.locator("a").all_inner_texts()]
+    assert names == ["Tổng quan", "Đăng bài", "Tài khoản", "Cài đặt"]
+    sync_api.expect(page.locator("#trang-tong-quan")).to_be_visible(timeout=5000)
+    sync_api.expect(page.locator("#truong-nhom")).to_contain_text("Trưởng nhóm")
+    assert nav.locator("a[aria-current='page']").inner_text().strip() == "Tổng quan"
+    for name, slug in (("Đăng bài", "dang-bai"), ("Tài khoản", "tai-khoan")):
+        nav.get_by_role("link", name=name).click()
+        page.wait_for_url(f"**#{slug}")
+        pg = page.locator(f"#trang-{slug}")
+        sync_api.expect(pg).to_be_visible()
+        sync_api.expect(pg).to_contain_text("Sẽ có ở bước sau")
+        sync_api.expect(page.locator("#trang-tong-quan")).to_be_hidden()
+        assert nav.locator("a[aria-current='page']").inner_text().strip() == name
+    nav.get_by_role("link", name="Cài đặt").click()
+    sync_api.expect(page.locator("#trang-cai-dat")).to_be_visible()
+    sync_api.expect(page.locator("#trang-dang-bai")).to_be_hidden()
+    # quay lại Tổng quan: đường nối vẽ lại đúng chỗ
+    nav.get_by_role("link", name="Tổng quan").click()
+    path = page.locator("svg#duong-noi path.lien-ket[data-to='gemini1']")
+    sync_api.expect(path).to_have_count(1)
+    page.wait_for_function(
+        "() => { const p = document.querySelector(\"svg#duong-noi path.lien-ket[data-to='gemini1']\");"
+        " const c = document.querySelector(\".the-tho[data-id='gemini1']\");"
+        " const a = document.querySelector('#so-do-than').getBoundingClientRect();"
+        " const end = p.getAttribute('d').split(' ').pop().split(',').map(Number);"
+        " return Math.abs(end[0] - (c.getBoundingClientRect().left - a.left)) < 2; }",
+        timeout=5000)
+    # mở thẳng bằng địa chỉ có #, và # lạ thì về Tổng quan
+    page.goto(ui.url + "#cai-dat")
+    sync_api.expect(page.locator("#trang-cai-dat")).to_be_visible(timeout=5000)
+    page.goto(ui.url + "#khong-co")
+    sync_api.expect(page.locator("#trang-tong-quan")).to_be_visible(timeout=5000)
+    assert ui.errors == []
+
+
+def test_settings_page_saves(ui):
+    page = ui.page
+    page.goto(ui.url + "#cai-dat")
+    pg = page.locator("#trang-cai-dat")
+    sync_api.expect(pg).to_be_visible(timeout=5000)
+    vol = page.locator("#am-luong-nhac")
+    sync_api.expect(vol).to_have_value("-18", timeout=5000)
+    sync_api.expect(page.locator("#am-luong-nhac-so")).to_have_text("-18 dB")
+    music = page.locator("#nhac-nen")
+    sync_api.expect(music).to_be_checked()
+    gap = page.locator("#khoang-cach-dang")
+    sync_api.expect(gap).to_have_value("3")
+
+    # kéo thanh âm lượng → lưu khi thả
+    with page.expect_response(lambda r: r.url.endswith("/api/cai-dat")) as resp:
+        vol.evaluate("""e => { e.value = '-25';
+            e.dispatchEvent(new Event('input', {bubbles: true}));
+            e.dispatchEvent(new Event('change', {bubbles: true})); }""")
+    assert resp.value.status == 200
+    assert float(ui.store.get_setting("music_volume_db")) == -25.0
+    sync_api.expect(page.locator("#am-luong-nhac-so")).to_have_text("-25 dB")
+    with page.expect_response(lambda r: r.url.endswith("/api/trang-thai")) as st:
+        pass
+    assert st.value.json()["settings"]["music_volume_db"] == -25.0
+
+    # công tắc nhạc nền
+    with page.expect_response(lambda r: r.url.endswith("/api/cai-dat")):
+        pg.locator("label", has=music).click()
+    assert ui.store.get_setting("music_enabled") == "0"
+    sync_api.expect(music).not_to_be_checked()
+
+    # khoảng cách đăng
+    with page.expect_response(lambda r: r.url.endswith("/api/cai-dat")):
+        gap.fill("4.5")
+        gap.press("Enter")
+    assert float(ui.store.get_setting("khoang_cach_dang_gio")) == 4.5
+
+    # giá trị sai → thông báo lỗi, ô trở về giá trị đã lưu
+    with page.expect_response(lambda r: r.url.endswith("/api/cai-dat")) as resp:
+        gap.fill("99")
+        gap.press("Enter")
+    assert resp.value.status == 400
+    sync_api.expect(page.locator("#thong-bao")).to_contain_text("0 đến 48")
+    sync_api.expect(gap).to_have_value("4.5", timeout=5000)
+    assert float(ui.store.get_setting("khoang_cach_dang_gio")) == 4.5
+    assert [e for e in ui.errors if "status of 400" not in e] == []
+
+
+def test_failed_mode_change_restores_server_value(ui, monkeypatch):
+    from congty import actions
+
+    def refuse(self, *a, **k):
+        raise actions.ActionError("Không lưu được", 409)
+    page = ui.page
+    page.goto(ui.url)
+    mode = page.locator("#che-do-mac-dinh")
+    sync_api.expect(page.locator("#truong-nhom")).to_contain_text("Trưởng nhóm", timeout=5000)
+    assert mode.input_value() == "step"
+    monkeypatch.setattr(actions.Actions, "cai_dat", refuse)
+    # máy chủ chậm trả trạng thái: ô chọn phải tự trở về giá trị đã lưu, không chờ lần làm mới
+    from congty.web import server as server_mod
+    real = server_mod.snapshot
+    release = threading.Event()
+    monkeypatch.setattr(server_mod, "snapshot",
+                        lambda *a, **k: (release.wait(4), real(*a, **k))[1])
+    with page.expect_response(lambda r: r.url.endswith("/api/cai-dat")):
+        mode.select_option("auto")
+    sync_api.expect(page.locator("#thong-bao")).to_contain_text("Không lưu được")
+    sync_api.expect(mode).to_have_value("step", timeout=1500)
+    sched = page.locator("#lich")
+    assert not sched.is_checked()
+    with page.expect_response(lambda r: r.url.endswith("/api/cai-dat")):
+        page.locator("label.cong-tac", has=sched).click()
+    sync_api.expect(sched).not_to_be_checked(timeout=1500)
+    sync_api.expect(page.locator("#lich-chu")).to_have_text("tắt")
+    release.set()
+
+
+def test_armed_drop_survives_rerender(ui):
+    """Bấm Bỏ lần một rồi danh sách dự án đổi (dự án khác) → nút vẫn đang chờ bấm lần hai."""
+    page = ui.page
+    bad = ui.engine.start("Truyện lỗi", "auto")
+    ui.store.set_project(bad, status="error", error="hỏng")
+    page.goto(ui.url)
+    row = page.locator(".du-an-dong", has_text=f"#{bad}")
+    sync_api.expect(row.get_by_role("button", name="Bỏ", exact=True)).to_have_count(1,
+                                                                                  timeout=5000)
+    page.wait_for_timeout(200)
+    row.get_by_role("button", name="Bỏ", exact=True).click()
+    other = ui.engine.start("Dự án chen ngang", "auto")
+    sync_api.expect(page.locator(".du-an-dong", has_text=f"#{other}")).to_have_count(1,
+                                                                                    timeout=2500)
+    armed = row.get_by_role("button", name="Bấm lần nữa để bỏ")
+    sync_api.expect(armed).to_have_count(1, timeout=100)
+    with page.expect_response(lambda r: r.url.endswith("/api/bo")):
+        armed.click()
+    assert ui.store.get_project(bad).status == "dropped"
+
+
+def test_approval_buttons_stay_disabled_until_card_gone(ui, monkeypatch):
+    from congty import actions
+    page = ui.page
+    page.goto(ui.url)
+    card = page.locator(f".duyet-the[data-pid='{ui.pid}']")
+    sync_api.expect(card.locator(".y-tuong")).to_have_count(3, timeout=5000)
+    # thành công nhưng thẻ chưa biến mất (vòng phục vụ chưa chạy) → nút vẫn khóa
+    monkeypatch.setattr(actions.Actions, "duyet", lambda self, *a, **k: {"ok": True})
+    with page.expect_response(lambda r: r.url.endswith("/api/duyet")):
+        card.get_by_role("button", name="Chọn").first.click()
+    page.wait_for_timeout(2500)
+    assert card.count() == 1
+    assert all(b.is_disabled() for b in card.get_by_role("button").all())
+    # lỗi → mở khóa để bấm lại
+    page.reload()
+    sync_api.expect(card.locator(".y-tuong")).to_have_count(3, timeout=5000)
+
+    def fail(self, *a, **k):
+        raise actions.ActionError("Dự án đang bận", 409)
+    monkeypatch.setattr(actions.Actions, "duyet", fail)
+    with page.expect_response(lambda r: r.url.endswith("/api/duyet")):
+        card.get_by_role("button", name="Chọn").first.click()
+    sync_api.expect(card.get_by_role("button", name="Chọn").first).to_be_enabled(timeout=3000)
+
+
+def test_detail_panel_ignores_stale_response(ui):
+    page = ui.page
+    second = ui.engine.start("Dự án thứ hai", "auto")
+    page.goto(ui.url)
+    sync_api.expect(page.locator(".du-an-dong", has_text=f"#{second}")).to_have_count(1,
+                                                                                     timeout=5000)
+    # chi tiết dự án đầu trả lời chậm
+    page.evaluate("""pid => { const f = window.fetch;
+        window.fetch = (u, o) => String(u).endsWith('/api/du-an/' + pid)
+            ? new Promise(r => setTimeout(r, 1200)).then(() => f(u, o)) : f(u, o); }""", ui.pid)
+    page.locator(".du-an-dong", has_text=f"#{ui.pid}").get_by_role("button", name="Chi tiết").click()
+    page.locator(".du-an-dong", has_text=f"#{second}").get_by_role("button", name="Chi tiết").click()
+    title = page.locator("#chi-tiet-tieu-de")
+    sync_api.expect(title).to_contain_text("Dự án thứ hai", timeout=3000)
+    page.wait_for_timeout(1800)
+    sync_api.expect(title).to_contain_text("Dự án thứ hai")

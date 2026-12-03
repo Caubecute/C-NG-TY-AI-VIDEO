@@ -1,6 +1,7 @@
 """Ảnh chụp trạng thái công ty: dùng chung cho `congty trang-thai` và bảng điều khiển web."""
 from __future__ import annotations
 
+import math
 from datetime import datetime
 
 from .config import Worker
@@ -22,6 +23,31 @@ MAX_EVENTS = 50
 # Engine ghi sự kiện "<Phòng> nộp bài (<worker>)" (kind "engine", có worker_id) khi thợ nộp bài.
 REPORT_MARK = "nộp bài"
 REPORT_WINDOW = 60.0  # giây
+
+
+DEFAULT_MODE = "step"
+DEFAULT_MUSIC_DB = -18.0
+DEFAULT_SPACING_H = 3.0
+
+
+def _float_setting(store: Store, key: str, default: float) -> float:
+    raw = store.get_setting(key)
+    try:
+        v = float(str(raw).strip()) if raw is not None else default
+    except ValueError:
+        return default
+    return v if math.isfinite(v) else default
+
+
+def settings_dict(company, store: Store) -> dict:
+    """Cài đặt đã lưu (chuỗi trong bảng settings) đổi sang kiểu dùng được: bool, float."""
+    return {
+        "default_mode": store.get_setting("default_mode") or DEFAULT_MODE,
+        "schedule_enabled": schedule_enabled(company, store),
+        "music_enabled": (store.get_setting("music_enabled") or "1").strip() != "0",
+        "music_volume_db": _float_setting(store, "music_volume_db", DEFAULT_MUSIC_DB),
+        "khoang_cach_dang_gio": _float_setting(store, "khoang_cach_dang_gio", DEFAULT_SPACING_H),
+    }
 
 
 def _waiting(engine: Engine, pid: int) -> str:
@@ -115,8 +141,7 @@ def snapshot(engine: Engine, store: Store, now: datetime) -> dict:
 
     return {
         "company": {"id": company.id, "name": company.name, "others": _others(engine)},
-        "settings": {"default_mode": store.get_setting("default_mode") or "step",
-                     "schedule_enabled": schedule_enabled(company, store)},
+        "settings": settings_dict(company, store),
         "counts": counts, "leader": leader, "workers": workers, "links": links,
         "projects": projects,
         "events": [{"ts": datetime.fromtimestamp(e.ts).strftime("%H:%M:%S"), "kind": e.kind,

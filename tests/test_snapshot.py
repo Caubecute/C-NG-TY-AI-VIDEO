@@ -81,11 +81,17 @@ def test_counts_events_and_settings(env):
     snap = snapshot(env.engine, env.store, now)
     assert snap["counts"] == {"dang_lam": 1, "ranh": 1, "het_han_muc": 1}
     assert snap["settings"] == {"default_mode": "step",
-                                "schedule_enabled": env.company.schedule.enabled}
+                                "schedule_enabled": env.company.schedule.enabled,
+                                "music_enabled": True, "music_volume_db": -18.0,
+                                "khoang_cach_dang_gio": 3.0}
     env.store.set_setting("default_mode", "auto")
     env.store.set_setting("schedule_enabled", "1")
+    env.store.set_setting("music_enabled", "0")
+    env.store.set_setting("music_volume_db", "-24.5")
+    env.store.set_setting("khoang_cach_dang_gio", "6")
     s = snapshot(env.engine, env.store, now)["settings"]
-    assert s == {"default_mode": "auto", "schedule_enabled": True}
+    assert s == {"default_mode": "auto", "schedule_enabled": True, "music_enabled": False,
+                 "music_volume_db": -24.5, "khoang_cach_dang_gio": 6.0}
     env.store.set_setting("schedule_enabled", "0")
     assert snapshot(env.engine, env.store, now)["settings"]["schedule_enabled"] is False
     for i in range(60):

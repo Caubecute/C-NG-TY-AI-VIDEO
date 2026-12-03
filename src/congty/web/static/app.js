@@ -2,15 +2,24 @@
 "use strict";
 
 const POLL_MS = 2000;
+const FETCH_TIMEOUT_MS = 5000; // máy chủ treo: bỏ chờ, hiện băng đỏ, thử lại
+const ARM_MS = 3000;           // nút Bỏ chờ bấm lần hai
 const SVG_NS = "http://www.w3.org/2000/svg";
 const BADGE = { claude: "C", codex: "G", chatgpt: "G", gemini: "Ge" };
 const LABEL_MAX = 34;
+const PAGES = ["tong-quan", "dang-bai", "tai-khoan", "cai-dat"];
 
 const state = {
   snap: null,          // ảnh chụp gần nhất từ /api/trang-thai
-  projectsKey: "",     // tránh dựng lại danh sách dự án khi không đổi
   eventsKey: "",
   approvals: new Map(), // pid -> {key, el}
+  projectRows: new Map(), // pid -> {key, el}
+  leader: null,         // khung thẻ trưởng nhóm (dựng một lần)
+  workers: new Map(),   // id -> khung thẻ thợ
+  edges: new Map(),     // khóa -> <path>
+  labels: new Map(),    // khóa -> {g, tip, rect, text, sig}
+  armed: new Map(),     // khóa nút Bỏ -> lúc hết chờ (ms)
+  detailSeq: 0,         // chỉ nhận câu trả lời chi tiết mới nhất
   timer: null,
   polling: false,
   pollAgain: false,
@@ -32,6 +41,28 @@ function svg(tag, attrs) {
   return e;
 }
 
+/** Chỉ đụng vào DOM khi giá trị thật sự đổi (không nháy, không mất chỗ chọn chữ). */
+function setText(node, text) {
+  const t = text === undefined || text === null ? "" : String(text);
+  if (node.textContent !== t) node.textContent = t;
+}
+
+function setAttr(node, name, value) {
+  const v = String(value);
+  if (node.getAttribute(name) !== v) node.setAttribute(name, v);
+}
+
+function setHidden(node, hidden) {
+  if (node.hidden !== hidden) node.hidden = hidden;
+}
+
+/** Đặt đúng thứ tự con; chỉ dời phần tử khi thứ tự khác (phần tử giữ nguyên, không dựng lại). */
+function syncChildren(box, wanted) {
+  const kids = box.children;
+  const same = wanted.length === kids.length && wanted.every((e, i) => kids[i] === e);
+  if (!same) box.replaceChildren(...wanted);
+}
+
 function button(text, cls, onClick) {
   const b = el("button", "nut" + (cls ? " " + cls : ""), text);
   b.type = "button";
@@ -40,25 +71,35 @@ function button(text, cls, onClick) {
 }
 
 /** Nút nguy hiểm không dùng hộp thoại trình duyệt: bấm lần đầu chỉ đổi chữ thành
- *  "Bấm lần nữa để bỏ"; bấm lần hai trong 3 giây mới làm; quá 3 giây thì trở lại như cũ. */
-function confirmButton(text, cls, onConfirm) {
+ *  "Bấm lần nữa để bỏ"; bấm lần hai trong 3 giây mới làm; quá 3 giây thì trở lại như cũ.
+ *  Trạng thái chờ nhớ theo `key`, nên thẻ/dòng có dựng lại giữa hai lần bấm vẫn giữ. */
+function confirmButton(text, cls, key, onConfirm) {
   let timer = null;
+  let until = 0;
   const b = button(text, cls, () => {
     if (timer !== null) {
       disarm();
       onConfirm();
       return;
     }
+    arm(Date.now() + ARM_MS);
+  });
+  function arm(at) {
+    until = at;
+    state.armed.set(key, at);
     b.textContent = "Bấm lần nữa để bỏ";
     b.classList.add("dang-hoi");
-    timer = setTimeout(disarm, 3000);
-  });
+    timer = setTimeout(disarm, Math.max(0, at - Date.now()));
+  }
   function disarm() {
     if (timer !== null) clearTimeout(timer);
     timer = null;
+    if (state.armed.get(key) === until) state.armed.delete(key);
     b.textContent = text;
     b.classList.remove("dang-hoi");
   }
+  const pending = state.armed.get(key);
+  if (pending && pending > Date.now()) arm(pending);
   return b;
 }
 
@@ -96,9 +137,15 @@ function setConnected(ok) {
 
 /* ================================================================ gọi máy chủ */
 async function getJson(path) {
-  const r = await fetch(path, { cache: "no-store" });
-  if (!r.ok) throw new Error("HTTP " + r.status);
-  return r.json();
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);
+  try {
+    const r = await fetch(path, { cache: "no-store", signal: ctrl.signal });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    return await r.json();
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** POST JSON; trả dữ liệu khi thành công, null khi lỗi (đã hiện thông báo). */
@@ -124,12 +171,13 @@ async function postJson(path, body) {
   return data || {};
 }
 
-/** Chạy một hành động: khóa các nút trong `scope` khi đang gửi, làm mới ngay khi xong. */
-async function act(scope, path, body) {
+/** Chạy một hành động: khóa các nút trong `scope` khi đang gửi, làm mới ngay khi xong.
+ *  `keepLocked`: thành công thì giữ khóa (thẻ sắp biến mất/dựng lại), lỗi thì mở lại. */
+async function act(scope, path, body, keepLocked) {
   const buttons = scope ? Array.from(scope.querySelectorAll("button")) : [];
   buttons.forEach((b) => { b.disabled = true; });
   const out = await postJson(path, body);
-  buttons.forEach((b) => { b.disabled = false; });
+  if (!(out && keepLocked)) buttons.forEach((b) => { b.disabled = false; });
   refreshNow();
   return out;
 }
@@ -166,6 +214,7 @@ function refreshNow() { poll(); }
 function render(snap) {
   state.snap = snap;
   renderTopBar(snap);
+  renderSettings(snap.settings, null);
   renderLeader(snap.leader);
   renderWorkers(snap.workers);
   drawEdges();
@@ -174,21 +223,53 @@ function render(snap) {
   renderLog(snap.events);
 }
 
+/* ================================================================ trang (#tong-quan …) */
+function currentPage() {
+  let h = location.hash.replace(/^#/, "");
+  try { h = decodeURIComponent(h); } catch (e) { h = ""; }
+  return PAGES.includes(h) ? h : "tong-quan";
+}
+
+function route() {
+  const cur = currentPage();
+  if (location.hash && location.hash !== "#" + cur) history.replaceState(null, "", "#" + cur);
+  for (const name of PAGES) setHidden($("trang-" + name), name !== cur);
+  for (const a of document.querySelectorAll(".trang-nav a")) {
+    if (a.dataset.trang === cur) a.setAttribute("aria-current", "page");
+    else a.removeAttribute("aria-current");
+  }
+  if (cur === "tong-quan") scheduleEdges();
+}
+
+/** Băng đỏ "mất kết nối" dính ngay dưới thanh trên, dù thanh trên cao bao nhiêu. */
+function trackHeaderHeight() {
+  const head = $("thanh-tren");
+  const set = () => document.documentElement.style.setProperty("--cao-dau", head.offsetHeight + "px");
+  set();
+  if (window.ResizeObserver) new ResizeObserver(set).observe(head);
+  else window.addEventListener("resize", set);
+}
+
 /* ================================================================ thanh trên */
 function renderTopBar(snap) {
   const name = snap.company.name || snap.company.id;
   $("ten-cong-ty").textContent = name;
   document.title = "Bảng điều khiển · " + name;
   renderOtherCompanies(snap.company.others || []);
-  $("dem-dang-lam").textContent = snap.counts.dang_lam;
-  $("dem-ranh").textContent = snap.counts.ranh;
-  $("dem-het").textContent = snap.counts.het_han_muc;
+  setText($("dem-dang-lam"), snap.counts.dang_lam);
+  setText($("dem-ranh"), snap.counts.ranh);
+  setText($("dem-het"), snap.counts.het_han_muc);
 
+  renderModeAndSchedule(snap.settings, null);
+}
+
+/** `force`: ô vừa lưu xong (hoặc lưu lỗi) luôn được đặt lại theo giá trị đã lưu. */
+function renderModeAndSchedule(st, force) {
   const mode = $("che-do-mac-dinh");
-  if (document.activeElement !== mode && !mode.disabled) mode.value = snap.settings.default_mode;
+  if (force === mode || (document.activeElement !== mode && !mode.disabled)) mode.value = st.default_mode;
   const sch = $("lich");
-  if (!sch.disabled) sch.checked = !!snap.settings.schedule_enabled;
-  $("lich-chu").textContent = sch.checked ? "bật" : "tắt";
+  if (force === sch || !sch.disabled) sch.checked = !!st.schedule_enabled;
+  setText($("lich-chu"), sch.checked ? "bật" : "tắt");
 }
 
 function renderOtherCompanies(others) {
@@ -203,148 +284,316 @@ function renderOtherCompanies(others) {
     " · Có: " + others.join(", "));
 }
 
-async function onModeChange() {
-  const sel = $("che-do-mac-dinh");
-  sel.disabled = true;
-  const out = await postJson("/api/cai-dat", { default_mode: sel.value });
-  sel.disabled = false;
-  if (out) toast("Chế độ mặc định: " + out.default_mode);
+/** Gửi một thay đổi cài đặt; lỗi thì đưa ô về giá trị đã lưu ngay, không chờ lần làm mới. */
+async function saveSetting(ctl, body) {
+  ctl.disabled = true;
+  const out = await postJson("/api/cai-dat", body);
+  ctl.disabled = false;
+  delete ctl.dataset.dangSua;
+  if (out && state.snap) Object.assign(state.snap.settings, out);
+  restoreSetting(ctl);
   refreshNow();
+  return out;
+}
+
+/** Đặt lại một ô theo giá trị đã lưu (sau khi lưu xong hoặc lưu lỗi). */
+function restoreSetting(ctl) {
+  const st = state.snap && state.snap.settings;
+  if (!st) return;
+  renderModeAndSchedule(st, ctl);
+  renderSettings(st, ctl);
+}
+
+async function onModeChange() {
+  const out = await saveSetting($("che-do-mac-dinh"), { default_mode: $("che-do-mac-dinh").value });
+  if (out) toast("Chế độ mặc định: " + out.default_mode);
 }
 
 async function onScheduleChange() {
-  const box = $("lich");
-  box.disabled = true;
-  const out = await postJson("/api/cai-dat", { schedule_enabled: box.checked });
-  box.disabled = false;
+  const out = await saveSetting($("lich"), { schedule_enabled: $("lich").checked });
   if (out) toast(out.schedule_enabled ? "Đã bật lịch" : "Đã tắt lịch");
-  refreshNow();
+}
+
+/* ================================================================ trang cài đặt */
+function formatNumber(n) {
+  return String(Math.round(Number(n) * 100) / 100);
+}
+
+/** Không ghi đè ô chủ công ty đang sửa (`dang-sua`) hoặc đang gửi (`disabled`), trừ ô `force`. */
+function renderSettings(st, force) {
+  const music = $("nhac-nen");
+  if (force === music || !music.disabled) music.checked = !!st.music_enabled;
+  setText($("nhac-nen-chu"), music.checked ? "bật" : "tắt");
+  const vol = $("am-luong-nhac");
+  if (force === vol || (!vol.disabled && !vol.dataset.dangSua)) {
+    const v = formatNumber(st.music_volume_db);
+    if (vol.value !== v) vol.value = v;
+  }
+  setText($("am-luong-nhac-so"), formatNumber(vol.value) + " dB");
+  const gap = $("khoang-cach-dang");
+  if (force === gap || (!gap.disabled && !gap.dataset.dangSua)) {
+    const v = formatNumber(st.khoang_cach_dang_gio);
+    if (gap.value !== v) gap.value = v;
+  }
+}
+
+async function onMusicChange() {
+  const out = await saveSetting($("nhac-nen"), { music_enabled: $("nhac-nen").checked });
+  if (out) toast(out.music_enabled ? "Đã bật nhạc nền" : "Đã tắt nhạc nền");
+}
+
+function onVolumeInput() {
+  const vol = $("am-luong-nhac");
+  vol.dataset.dangSua = "1";
+  setText($("am-luong-nhac-so"), formatNumber(vol.value) + " dB");
+}
+
+async function onVolumeChange() {
+  const vol = $("am-luong-nhac");
+  const out = await saveSetting(vol, { music_volume_db: Number(vol.value) });
+  if (out) toast("Âm lượng nhạc: " + formatNumber(out.music_volume_db) + " dB");
+}
+
+async function onGapChange() {
+  const gap = $("khoang-cach-dang");
+  const n = gap.valueAsNumber;
+  if (!Number.isFinite(n)) {
+    delete gap.dataset.dangSua;
+    toast("Hãy nhập số giờ từ 0 đến 48", true);
+    restoreSetting(gap);
+    return;
+  }
+  const out = await saveSetting(gap, { khoang_cach_dang_gio: n });
+  if (out) toast("Khoảng cách đăng: " + formatNumber(out.khoang_cach_dang_gio) + " giờ");
 }
 
 /* ================================================================ sơ đồ: thẻ */
-function badge(worker, big) {
+/* Mỗi thẻ dựng một lần theo id; các lần làm mới sau chỉ đổi chữ/lớp/độ rộng khi khác. */
+function badgeParts(worker) {
   const kind = BADGE[worker.kind] ? worker.kind : "khac";
   const text = BADGE[worker.kind] || (worker.label || worker.id || "?").charAt(0).toUpperCase();
-  return el("span", "huy-hieu " + kind + (big ? " lon" : ""), text);
+  return { kind: kind, text: text };
 }
 
-function statusPill(w) {
-  const pill = el("span", "trang-thai " + w.status, w.status_vi);
-  if (w.status === "dang_lam" && w.elapsed) pill.append(el("span", null, "·"), el("span", "gio", w.elapsed));
-  return pill;
-}
-
-function taskLine(w) {
-  if (w.status === "dang_lam") return el("div", "viec", w.task || "đang làm việc");
-  if (w.status === "het_han_muc") return el("div", "viec trong", "nghỉ, mở lại lúc " + (w.reopen || "?"));
-  return el("div", "viec trong", "chờ giao việc");
-}
-
-function bar(label, pct) {
+function makeBar(label) {
   const row = el("div", "thanh-han-muc");
-  const fill = el("div", "thanh-day" + (pct >= 90 ? " do" : pct >= 70 ? " cam" : ""));
-  fill.style.width = Math.max(0, Math.min(100, pct)) + "%";
+  const fill = el("div", "thanh-day");
   const track = el("div", "thanh-ray");
+  const num = el("span", "thanh-so");
   track.append(fill);
-  row.append(el("span", null, label), track, el("span", "thanh-so", pct + "%"));
-  return row;
+  row.append(el("span", null, label), track, num);
+  return { row: row, fill: fill, num: num };
 }
 
-function quotaBars(w) {
-  const box = el("div", "thanh-nhom");
-  box.append(bar("5 giờ", w.pct_5h), bar("Tuần", w.pct_week), el("div", "uoc-tinh", "hạn mức ước tính"));
-  return box;
+function updateBar(b, pct) {
+  const n = Number(pct) || 0;
+  setAttr(b.fill, "class", "thanh-day" + (n >= 90 ? " do" : n >= 70 ? " cam" : ""));
+  const width = Math.max(0, Math.min(100, n)) + "%";
+  if (b.fill.style.width !== width) b.fill.style.width = width;
+  setText(b.num, n + "%");
+}
+
+function makeCard(isLeader) {
+  const v = { isLeader: isLeader };
+  v.root = el("div", isLeader ? "the-truong-nhom" : "the-tho");
+  v.badge = el("span", "huy-hieu");
+  v.pill = el("span", "trang-thai");
+  v.pillText = el("span");
+  v.sep = el("span", null, "·");
+  v.gio = el("span", "gio");
+  v.pill.append(v.pillText, v.sep, v.gio);
+  v.task = el("div", "viec");
+  v.bar5 = makeBar("5 giờ");
+  v.barW = makeBar("Tuần");
+  const bars = el("div", "thanh-nhom");
+  bars.append(v.bar5.row, v.barW.row, el("div", "uoc-tinh", "hạn mức ước tính"));
+  if (isLeader) {
+    v.name = el("div", "truong-nhom-ten");
+    v.root.append(v.badge, v.name, el("div", "truong-nhom-vai", "Trưởng nhóm"), v.pill, v.task, bars);
+  } else {
+    v.name = el("span", "tho-ten");
+    v.phong = el("div", "phong");
+    const mid = el("div", "tho-giua");
+    const line1 = el("div", "tho-dong1");
+    line1.append(v.name, v.pill);
+    mid.append(line1, v.phong, v.task);
+    v.root.append(v.badge, mid, bars);
+  }
+  return v;
+}
+
+function updateCard(v, w) {
+  setAttr(v.root, "class", (v.isLeader ? "the-truong-nhom" : "the-tho") + " st-" + w.status);
+  const b = badgeParts(w);
+  setAttr(v.badge, "class", "huy-hieu " + b.kind + (v.isLeader ? " lon" : ""));
+  setText(v.badge, b.text);
+  setText(v.name, v.isLeader ? "★ " + w.label : w.label);
+  setAttr(v.pill, "class", "trang-thai " + w.status);
+  setText(v.pillText, w.status_vi);
+  const clock = w.status === "dang_lam" && w.elapsed ? w.elapsed : "";
+  setHidden(v.sep, !clock);
+  setHidden(v.gio, !clock);
+  setText(v.gio, clock);
+  let task = "chờ giao việc";
+  let idle = true;
+  if (w.status === "dang_lam") { task = w.task || "đang làm việc"; idle = false; }
+  else if (w.status === "het_han_muc") task = "nghỉ, mở lại lúc " + (w.reopen || "?");
+  setAttr(v.task, "class", "viec" + (idle ? " trong" : ""));
+  setText(v.task, task);
+  if (w.task) setAttr(v.task, "title", w.task);
+  else if (v.task.hasAttribute("title")) v.task.removeAttribute("title");
+  if (v.isLeader) setHidden(v.task, w.status !== "dang_lam");
+  if (v.phong) {
+    const depts = w.departments || [];
+    setText(v.phong, depts.join(" · "));
+    setHidden(v.phong, depts.length === 0);
+  }
+  updateBar(v.bar5, w.pct_5h);
+  updateBar(v.barW, w.pct_week);
 }
 
 function renderLeader(w) {
-  const card = $("truong-nhom");
-  card.className = "the-truong-nhom st-" + w.status;
-  const title = el("div", "truong-nhom-ten", "★ " + w.label);
-  card.replaceChildren(badge(w, true), title, el("div", "truong-nhom-vai", "Trưởng nhóm"),
-    statusPill(w));
-  if (w.status === "dang_lam") card.append(taskLine(w));
-  card.append(quotaBars(w));
-}
-
-function workerCard(w) {
-  const card = el("div", "the-tho st-" + w.status);
-  card.dataset.id = w.id;
-  const mid = el("div", "tho-giua");
-  const line1 = el("div", "tho-dong1");
-  line1.append(el("span", "tho-ten", w.label), statusPill(w));
-  mid.append(line1);
-  if (w.departments && w.departments.length > 1) mid.append(el("div", "phong", w.departments.join(" · ")));
-  else if (w.departments && w.departments.length === 1) mid.append(el("div", "phong", w.departments[0]));
-  const task = taskLine(w);
-  if (w.task) task.title = w.task;
-  mid.append(task);
-  card.append(badge(w, false), mid, quotaBars(w));
-  return card;
+  if (!state.leader) {
+    state.leader = makeCard(true);
+    $("truong-nhom").replaceWith(state.leader.root);
+    state.leader.root.id = "truong-nhom";
+  }
+  updateCard(state.leader, w);
 }
 
 function renderWorkers(workers) {
   const list = workers.slice().sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const box = $("tho");
+  const seen = new Set();
+  for (const w of list) {
+    let v = state.workers.get(w.id);
+    if (!v) {
+      v = makeCard(false);
+      v.root.dataset.id = w.id;
+      state.workers.set(w.id, v);
+    }
+    updateCard(v, w);
+    seen.add(w.id);
+  }
+  for (const [id, v] of state.workers) {
+    if (!seen.has(id)) { v.root.remove(); state.workers.delete(id); }
+  }
   if (!list.length) {
-    box.replaceChildren(el("div", "trong-rong", "Chưa có thợ nào trong các phòng ban."));
+    if (!box.querySelector(".trong-rong")) {
+      box.replaceChildren(el("div", "trong-rong", "Chưa có thợ nào trong các phòng ban."));
+    }
     return;
   }
-  box.replaceChildren(...list.map(workerCard));
+  syncChildren(box, list.map((w) => state.workers.get(w.id).root));
 }
 
 /* ================================================================ sơ đồ: đường nối */
+/* Mỗi đường/nhãn có khóa (thợ + loại); chỉ đổi thuộc tính khi khác, xóa khóa không còn. */
+function round1(n) { return Math.round(n * 10) / 10; }
+
+function edgeLayers() {
+  const layer = $("duong-noi");
+  let paths = layer.querySelector("g.lop-duong");
+  let names = layer.querySelector("g.lop-nhan");
+  if (!paths) {
+    paths = svg("g", { class: "lop-duong" });
+    names = svg("g", { class: "lop-nhan" });
+    layer.replaceChildren(paths, names);
+  }
+  return { paths: paths, names: names };
+}
+
 function drawEdges() {
   const snap = state.snap;
-  const area = $("so-do-than");
-  const layer = $("duong-noi");
-  layer.replaceChildren();
   if (!snap) return;
+  const area = $("so-do-than");
   const base = area.getBoundingClientRect();
-  layer.setAttribute("viewBox", "0 0 " + base.width + " " + base.height);
+  if (!base.width || !base.height) return; // trang đang ẩn: vẽ khi hiện lại
+  const layer = $("duong-noi");
+  setAttr(layer, "viewBox", "0 0 " + round1(base.width) + " " + round1(base.height));
+  const lyr = edgeLayers();
   const lead = $("truong-nhom").getBoundingClientRect();
-  const x1 = lead.right - base.left;
-  const y1 = lead.top + lead.height / 2 - base.top;
+  const x1 = round1(lead.right - base.left);
+  const y1 = round1(lead.top + lead.height / 2 - base.top);
   const links = snap.links || [];
-  const labels = [];
-  for (const card of $("tho").querySelectorAll(".the-tho")) {
-    const w = snap.workers.find((x) => x.id === card.dataset.id);
-    if (!w) continue;
-    const r = card.getBoundingClientRect();
-    const x2 = r.left - base.left;
-    const y2 = r.top + r.height / 2 - base.top;
-    const dx = Math.max(40, (x2 - x1) * 0.5);
-    const d = "M" + x1 + "," + y1 + " C" + (x1 + dx) + "," + y1 + " " + (x2 - dx) + "," + y2 + " " + x2 + "," + y2;
+  const byId = new Map(snap.workers.map((w) => [w.id, w]));
+  const keepPaths = new Set();
+  const keepLabels = new Set();
+  for (const [id, v] of state.workers) {
+    const w = byId.get(id);
+    if (!w || !v.root.isConnected) continue;
+    const r = v.root.getBoundingClientRect();
+    const x2 = round1(r.left - base.left);
+    const y2 = round1(r.top + r.height / 2 - base.top);
+    const dx = round1(Math.max(40, (x2 - x1) * 0.5));
+    const d = "M" + x1 + "," + y1 + " C" + round1(x1 + dx) + "," + y1 + " " + round1(x2 - dx) + "," + y2 + " " + x2 + "," + y2;
     const mine = links.filter((l) => l.to === w.id);
     if (!mine.length) {
       const cls = w.status === "het_han_muc" ? "dung" : "nghi";
-      layer.append(svg("path", { d: d, class: cls + " s-" + w.status, "data-to": w.id }));
+      keepPaths.add(upsertPath(lyr.paths, id + "|nen", d, cls + " s-" + w.status, w.id, null));
       continue;
     }
     for (const l of mine) {
       const cls = l.state === "bao_cao" ? "s-bao_cao" : "s-" + w.status;
-      layer.append(svg("path", { d: d, class: "lien-ket " + l.state + " " + cls,
-        "data-to": w.id, "data-state": l.state }));
-      if (l.label) labels.push({ link: l, x: (x1 + x2) / 2, y: (y1 + y2) / 2 + (l.state === "bao_cao" ? 14 : 0) });
+      const key = id + "|" + l.state;
+      keepPaths.add(upsertPath(lyr.paths, key, d, "lien-ket " + l.state + " " + cls, w.id, l.state));
+      if (l.label) {
+        const y = round1((y1 + y2) / 2 + (l.state === "bao_cao" ? 14 : 0));
+        keepLabels.add(upsertLabel(lyr.names, key, l, round1((x1 + x2) / 2), y));
+      }
     }
   }
-  labels.forEach(drawLabel);
+  for (const [key, p] of state.edges) {
+    if (!keepPaths.has(key)) { p.remove(); state.edges.delete(key); }
+  }
+  for (const [key, item] of state.labels) {
+    if (!keepLabels.has(key)) { item.g.remove(); state.labels.delete(key); }
+  }
 }
 
-function drawLabel(item) {
-  const layer = $("duong-noi");
-  const g = svg("g", { class: "nhan " + item.link.state, "data-to": item.link.to });
-  const tip = svg("title");
-  tip.textContent = item.link.label;
-  const rect = svg("rect", { rx: 9, ry: 9 });
-  const text = svg("text", { x: item.x, y: item.y });
-  text.textContent = shorten(item.link.label, LABEL_MAX);
-  g.append(tip, rect, text);
-  layer.append(g);
-  const box = text.getBBox();
-  rect.setAttribute("x", box.x - 8);
-  rect.setAttribute("y", box.y - 3);
-  rect.setAttribute("width", box.width + 16);
-  rect.setAttribute("height", box.height + 6);
+function upsertPath(parent, key, d, cls, to, linkState) {
+  let p = state.edges.get(key);
+  if (!p) {
+    p = svg("path");
+    parent.append(p);
+    state.edges.set(key, p);
+  }
+  setAttr(p, "d", d);
+  setAttr(p, "class", cls);
+  setAttr(p, "data-to", to);
+  if (linkState) setAttr(p, "data-state", linkState);
+  return key;
+}
+
+function upsertLabel(parent, key, link, x, y) {
+  let item = state.labels.get(key);
+  if (!item) {
+    const g = svg("g");
+    const tip = svg("title");
+    const rect = svg("rect", { rx: 9, ry: 9 });
+    const text = svg("text");
+    g.append(tip, rect, text);
+    parent.append(g);
+    item = { g: g, tip: tip, rect: rect, text: text, sig: "" };
+    state.labels.set(key, item);
+  }
+  setAttr(item.g, "class", "nhan " + link.state);
+  setAttr(item.g, "data-to", link.to);
+  setText(item.tip, link.label);
+  const short = shorten(link.label, LABEL_MAX);
+  setText(item.text, short);
+  setAttr(item.text, "x", x);
+  setAttr(item.text, "y", y);
+  const sig = short + "|" + x + "|" + y;
+  if (item.sig !== sig) {
+    item.sig = sig;
+    const box = item.text.getBBox();
+    setAttr(item.rect, "x", round1(box.x - 8));
+    setAttr(item.rect, "y", round1(box.y - 3));
+    setAttr(item.rect, "width", round1(box.width + 16));
+    setAttr(item.rect, "height", round1(box.height + 6));
+  }
+  return key;
 }
 
 let edgeFrame = 0;
@@ -414,7 +663,7 @@ function ideaList(p, card, ideas) {
   ideas.forEach((idea, i) => {
     const li = el("li", "y-tuong");
     li.append(el("div", "y-tuong-chu", plainMarkdown(idea)),
-      button("Chọn", "xanh nho", () => act(card, "/api/duyet", { pid: p.id, chon: i + 1 })));
+      button("Chọn", "xanh nho", () => act(card, "/api/duyet", { pid: p.id, chon: i + 1 }, true)));
     ol.append(li);
   });
   return ol;
@@ -443,8 +692,8 @@ function approvalButtons(p, card, step, d) {
   const row = el("div", "hang-nut");
   const isVideo = step === "video";
   const ideaStep = step === "y_tuong" && d.ideas && d.ideas.length;
-  if (isVideo) row.append(button("Đạt", "xanh", () => act(card, "/api/duyet", { pid: p.id })));
-  else if (!ideaStep) row.append(button("Duyệt", "xanh", () => act(card, "/api/duyet", { pid: p.id })));
+  if (isVideo) row.append(button("Đạt", "xanh", () => act(card, "/api/duyet", { pid: p.id }, true)));
+  else if (!ideaStep) row.append(button("Duyệt", "xanh", () => act(card, "/api/duyet", { pid: p.id }, true)));
   if (!isVideo) {
     const fb = el("textarea", "gop-y");
     fb.rows = 1;
@@ -452,29 +701,41 @@ function approvalButtons(p, card, step, d) {
     row.append(fb, button("Trả lại", null, () => {
       const text = fb.value.trim();
       if (!text) { toast("Hãy viết góp ý trước khi trả lại", true); fb.focus(); return; }
-      act(card, "/api/duyet", { pid: p.id, gop_y: text });
+      act(card, "/api/duyet", { pid: p.id, gop_y: text }, true);
     }));
   }
   row.append(button("Chi tiết", null, () => openDetail(p.id)),
-    confirmButton("Bỏ", "nguy", () => dropProject(card, p)));
+    confirmButton("Bỏ", "nguy", "duyet:" + p.id, () => dropProject(card, p)));
   return row;
 }
 
 function dropProject(scope, p) {
-  act(scope, "/api/bo", { pid: p.id });
+  act(scope, "/api/bo", { pid: p.id }, true);
 }
 
 /* ================================================================ dự án */
 function renderProjects(projects) {
-  const key = JSON.stringify(projects);
-  if (key === state.projectsKey) return;
-  state.projectsKey = key;
   const box = $("du-an-ds");
+  const seen = new Set();
+  for (const p of projects) {
+    const key = JSON.stringify(p);
+    const cur = state.projectRows.get(p.id);
+    seen.add(p.id);
+    if (cur && cur.key === key) continue;
+    const row = projectRow(p);
+    if (cur) cur.el.replaceWith(row);
+    state.projectRows.set(p.id, { key: key, el: row });
+  }
+  for (const [pid, entry] of state.projectRows) {
+    if (!seen.has(pid)) { entry.el.remove(); state.projectRows.delete(pid); }
+  }
   if (!projects.length) {
-    box.replaceChildren(el("div", "trong-rong", "Chưa có dự án. Bấm “+ Giao việc mới” để bắt đầu."));
+    if (!box.querySelector(".trong-rong")) {
+      box.replaceChildren(el("div", "trong-rong", "Chưa có dự án. Bấm “+ Giao việc mới” để bắt đầu."));
+    }
     return;
   }
-  box.replaceChildren(...projects.map(projectRow));
+  syncChildren(box, projects.map((p) => state.projectRows.get(p.id).el));
 }
 
 function projectRow(p) {
@@ -489,8 +750,8 @@ function projectRow(p) {
   btns.append(button("Chi tiết", "nho", () => openDetail(p.id)));
   if (p.folder) btns.append(button("Mở thư mục", "nho", () => openFolder(row, p.id)));
   if (p.status === "error") {
-    btns.append(button("Thử lại", "nho xanh", () => act(row, "/api/thu-lai", { pid: p.id })),
-      confirmButton("Bỏ", "nho nguy", () => dropProject(row, p)));
+    btns.append(button("Thử lại", "nho xanh", () => act(row, "/api/thu-lai", { pid: p.id }, true)),
+      confirmButton("Bỏ", "nho nguy", "du-an:" + p.id, () => dropProject(row, p)));
   }
   row.append(el("span", "du-an-so", "#" + p.id), el("span", "nhan-tt tt-" + p.status, p.status_vi), name, btns);
   return row;
@@ -538,6 +799,7 @@ async function submitNewTask(ev) {
 
 /* ================================================================ ngăn chi tiết */
 async function openDetail(pid) {
+  const seq = ++state.detailSeq;
   const panel = $("chi-tiet");
   const body = $("chi-tiet-than");
   $("chi-tiet-tieu-de").textContent = "Dự án #" + pid;
@@ -547,9 +809,11 @@ async function openDetail(pid) {
   try {
     d = await getJson("/api/du-an/" + pid);
   } catch (e) {
+    if (seq !== state.detailSeq) return;
     body.replaceChildren(el("div", "trong-rong", "Không tải được chi tiết dự án."));
     return;
   }
+  if (seq !== state.detailSeq) return; // đã mở dự án khác hoặc đã đóng ngăn
   renderDetail(d);
 }
 
@@ -587,6 +851,7 @@ function renderDetail(d) {
 }
 
 function closeDetail() {
+  state.detailSeq++;
   $("chi-tiet").hidden = true;
   $("chi-tiet-than").replaceChildren(); // dừng video đang phát
 }
@@ -595,6 +860,12 @@ function closeDetail() {
 function init() {
   $("che-do-mac-dinh").addEventListener("change", onModeChange);
   $("lich").addEventListener("change", onScheduleChange);
+  $("nhac-nen").addEventListener("change", onMusicChange);
+  $("am-luong-nhac").addEventListener("input", onVolumeInput);
+  $("am-luong-nhac").addEventListener("change", onVolumeChange);
+  $("khoang-cach-dang").addEventListener("input", () => { $("khoang-cach-dang").dataset.dangSua = "1"; });
+  $("khoang-cach-dang").addEventListener("change", onGapChange);
+  window.addEventListener("hashchange", route);
   $("nut-giao").addEventListener("click", openNewTask);
   $("form-giao").addEventListener("submit", submitNewTask);
   $("giao-huy").addEventListener("click", () => $("hop-giao").close());
@@ -604,6 +875,8 @@ function init() {
   });
   window.addEventListener("resize", scheduleEdges);
   if (window.ResizeObserver) new ResizeObserver(scheduleEdges).observe($("so-do-than"));
+  trackHeaderHeight();
+  route();
   poll();
 }
 
