@@ -1,0 +1,322 @@
+"""Máy chủ bảng điều khiển cục bộ (chỉ 127.0.0.1). Chạy trong tiến trình `phuc-vu`.
+Handler không bao giờ chạy engine: chỉ đổi trạng thái qua `Actions` rồi đánh thức vòng phục vụ."""
+from __future__ import annotations
+
+import json
+import mimetypes
+import os
+import sys
+import threading
+from datetime import datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import unquote, urlsplit
+
+from ..actions import Actions, ActionError
+from ..engine import Engine
+from ..snapshot import snapshot
+from ..store import Store
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+CHUNK = 64 * 1024
+BAD_DATA = "Dữ liệu gửi lên không hợp lệ"
+MAX_BODY = 1024 * 1024
+
+_TYPES = {".mp4": "video/mp4", ".md": "text/plain; charset=utf-8",
+          ".txt": "text/plain; charset=utf-8", ".json": "application/json; charset=utf-8",
+          ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+          ".css": "text/css; charset=utf-8", ".mp3": "audio/mpeg", ".png": "image/png",
+          ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".srt": "text/plain; charset=utf-8"}
+
+
+def _content_type(path: Path) -> str:
+    ext = path.suffix.lower()
+    if ext in _TYPES:
+        return _TYPES[ext]
+    return mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+
+
+def _never_run(*_a, **_k):
+    raise RuntimeError("web không chạy AI")
+
+
+class _BadRequest(Exception):
+    pass
+
+
+class _Unsupported(Exception):
+    pass
+
+
+def _parse_range(header: str, size: int) -> tuple[int, int] | None:
+    """Trả (đầu, cuối) gồm cả hai đầu; None nếu không hợp lệ/không thỏa mãn được."""
+    h = header.strip()
+    if not h.lower().startswith("bytes=") or "," in h:
+        return None
+    a, sep, b = h[6:].strip().partition("-")
+    if not sep:
+        return None
+    try:
+        if a == "":
+            n = int(b)
+            if n <= 0 or size == 0:
+                return None
+            return max(0, size - n), size - 1
+        start = int(a)
+        end = int(b) if b != "" else size - 1
+    except ValueError:
+        return None
+    if start < 0 or start >= size or end < start:
+        return None
+    return start, min(end, size - 1)
+
+
+def make_server(company, workers, db_path: Path, wake: threading.Event,
+                host: str = "127.0.0.1", port: int = 8765,
+                clock=datetime.now) -> ThreadingHTTPServer:
+    db_path = Path(db_path)
+    lock = threading.Lock()  # dùng chung cho mọi request (Actions)
+
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "congty"
+
+        def log_message(self, *a):  # im lặng
+            pass
+
+        # ------------------------------------------------------------ helpers
+        def _send(self, status: int, body: bytes, ctype: str, extra: dict | None = None) -> None:
+            self.send_response(status)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            for k, v in (extra or {}).items():
+                self.send_header(k, v)
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(body)
+
+        def _json(self, status: int, obj) -> None:
+            self._send(status, json.dumps(obj, ensure_ascii=False).encode("utf-8"),
+                       "application/json; charset=utf-8")
+
+        def _err(self, status: int, msg: str) -> None:
+            self._json(status, {"loi": msg})
+
+        def _ctx(self):
+            store = Store(db_path)
+            engine = Engine(company, workers, store, runner=_never_run, clock=clock)
+            return store, engine, Actions(engine, store, wake, lock)
+
+        def _guard(self, fn) -> None:
+            store = None
+            try:
+                try:
+                    store, engine, actions = self._ctx()
+                    fn(store, engine, actions)
+                except ActionError as exc:
+                    self._err(exc.status, str(exc))
+                except _BadRequest:
+                    self._err(400, BAD_DATA)
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                    pass
+                except Exception as exc:  # không bao giờ lộ traceback ra ngoài
+                    try:
+                        if store is not None:
+                            store.add_event("error", f"Lỗi máy chủ web: {type(exc).__name__}: {exc}")
+                    except Exception:
+                        pass
+                    try:
+                        self._err(500, f"Lỗi máy chủ: {type(exc).__name__}")
+                    except Exception:
+                        pass
+            finally:
+                if store is not None:
+                    store.close()
+
+        # ------------------------------------------------------------ GET
+        def do_GET(self) -> None:
+            path = urlsplit(self.path).path
+            if path == "/":
+                return self._static("index.html")
+            if path.startswith("/static/"):
+                name = unquote(path[len("/static/"):])
+                return self._static(name)
+            if path == "/api/trang-thai":
+                def f(store, engine, actions):
+                    self._json(200, snapshot(engine, store, clock()))
+                return self._guard(f)
+            if path.startswith("/api/du-an/"):
+                def f(store, engine, actions):
+                    pid = self._pid(path[len("/api/du-an/"):])
+                    self._json(200, actions.chi_tiet(pid))
+                return self._guard(f)
+            if path.startswith("/tep/"):
+                return self._guard(lambda store, engine, actions: self._file(store, engine, path))
+            self._err(404, "Không tìm thấy")
+
+        do_HEAD = do_GET
+
+        @staticmethod
+        def _pid(text: str) -> int:
+            if not text.isascii() or not text.isdigit():
+                raise ActionError("Không tìm thấy dự án", 404)
+            return int(text)
+
+        def _static(self, name: str) -> None:
+            if (not name or "/" in name or "\\" in name or name in (".", "..")
+                    or "\x00" in name):
+                return self._err(404, "Không tìm thấy")
+            f = STATIC_DIR / name
+            try:
+                data = f.read_bytes() if f.is_file() else None
+            except OSError:
+                data = None
+            if data is None:
+                return self._err(404, "Không tìm thấy")
+            self._send(200, data, _content_type(f))
+
+        def _file(self, store: Store, engine: Engine, path: str) -> None:
+            parts = path.split("/")  # ["", "tep", pid, *rel]
+            if len(parts) < 4:
+                return self._err(404, "Không tìm thấy")
+            try:
+                pid = self._pid(parts[2])
+                p = store.get_project(pid)
+            except (ActionError, KeyError):
+                return self._err(404, "Không tìm thấy")
+            if p.company_id != engine.company.id or not p.folder:
+                return self._err(404, "Không tìm thấy")
+            segs = [unquote(s) for s in parts[3:]]
+            for s in segs:
+                if (s in ("", ".", "..") or "/" in s or "\\" in s or "\x00" in s
+                        or ":" in s):
+                    return self._err(404, "Không tìm thấy")
+            try:
+                folder = Path(p.folder).resolve()
+                target = folder.joinpath(*segs).resolve()
+                if not target.is_relative_to(folder) or not target.is_file():
+                    return self._err(404, "Không tìm thấy")
+                size = target.stat().st_size
+                f = open(target, "rb")
+            except (OSError, ValueError):
+                return self._err(404, "Không tìm thấy")
+            with f:
+                ctype = _content_type(target)
+                rng = self.headers.get("Range")
+                if rng:
+                    r = _parse_range(rng, size)
+                    if r is None:
+                        return self._send(416, b"", "text/plain; charset=utf-8",
+                                          {"Content-Range": f"bytes */{size}",
+                                           "Accept-Ranges": "bytes"})
+                    start, end = r
+                    self.send_response(206)
+                    self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+                else:
+                    start, end = 0, size - 1
+                    self.send_response(200)
+                length = max(0, end - start + 1)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(length))
+                self.send_header("Accept-Ranges", "bytes")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                if self.command == "HEAD":
+                    return
+                f.seek(start)
+                left = length
+                while left > 0:
+                    chunk = f.read(min(CHUNK, left))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    left -= len(chunk)
+
+        # ------------------------------------------------------------ POST
+        def _body(self) -> dict:
+            ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+            if ctype != "application/json":
+                raise _Unsupported()
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                raise _BadRequest() from None
+            if n < 0 or n > MAX_BODY:
+                raise _BadRequest()
+            try:
+                data = json.loads(self.rfile.read(n).decode("utf-8"))
+            except (ValueError, UnicodeDecodeError):
+                raise _BadRequest() from None
+            if not isinstance(data, dict):
+                raise _BadRequest()
+            return data
+
+        @staticmethod
+        def _int(d: dict, key: str, required: bool = True) -> int | None:
+            v = d.get(key)
+            if v is None and not required:
+                return None
+            if isinstance(v, bool) or not isinstance(v, int):
+                raise _BadRequest()
+            return v
+
+        @staticmethod
+        def _opt_str(d: dict, key: str) -> str | None:
+            v = d.get(key)
+            if v is None:
+                return None
+            if not isinstance(v, str):
+                raise _BadRequest()
+            return v
+
+        def do_POST(self) -> None:
+            path = urlsplit(self.path).path
+            routes = {"/api/giao", "/api/duyet", "/api/bo", "/api/thu-lai", "/api/mo",
+                      "/api/cai-dat"}
+            if path not in routes:
+                return self._err(404, "Không tìm thấy")
+            try:
+                d = self._body()
+            except _Unsupported:
+                return self._err(415, "Cần gửi dữ liệu dạng application/json")
+            except _BadRequest:
+                return self._err(400, BAD_DATA)
+
+            def f(store, engine, actions):
+                if path == "/api/giao":
+                    yc = d.get("yeu_cau")
+                    if not isinstance(yc, str):
+                        raise _BadRequest()
+                    out = actions.giao(yc, self._opt_str(d, "che_do"))
+                elif path == "/api/duyet":
+                    out = actions.duyet(self._int(d, "pid"), self._int(d, "chon", False),
+                                        self._opt_str(d, "gop_y"))
+                elif path == "/api/bo":
+                    out = actions.bo(self._int(d, "pid"))
+                elif path == "/api/thu-lai":
+                    out = actions.thu_lai(self._int(d, "pid"))
+                elif path == "/api/cai-dat":
+                    sch = d.get("schedule_enabled")
+                    if sch is not None and not isinstance(sch, bool):
+                        raise _BadRequest()
+                    out = actions.cai_dat(self._opt_str(d, "default_mode"), sch)
+                else:  # /api/mo
+                    pid = self._int(d, "pid")
+                    p = actions._project(pid)
+                    if not p.folder or not Path(p.folder).is_dir():
+                        raise ActionError("Dự án chưa có thư mục", 404)
+                    folder = Path(p.folder)
+                    if sys.platform == "win32":
+                        os.startfile(folder)  # type: ignore[attr-defined]
+                    out = {"path": str(folder)}
+                self._json(200, out)
+
+            self._guard(f)
+
+    return ThreadingHTTPServer((host, port), Handler)
+
+
+def start_in_thread(server: ThreadingHTTPServer) -> threading.Thread:
+    t = threading.Thread(target=server.serve_forever, daemon=True, name="congty-web")
+    t.start()
+    return t

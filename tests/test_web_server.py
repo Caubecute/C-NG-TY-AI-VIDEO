@@ -1,0 +1,176 @@
+import http.client
+import json
+import threading
+
+import pytest
+
+from congty.web.server import make_server, start_in_thread
+from test_engine import env  # noqa: F401
+
+
+@pytest.fixture
+def srv(env):
+    wake = threading.Event()
+    server = make_server(env.company, env.workers, env.store.db_path, wake, port=0,
+                         clock=env.clock)
+    start_in_thread(server)
+    env.wake = wake
+    env.port = server.server_address[1]
+    yield env
+    server.shutdown()
+    server.server_close()
+
+
+def req(e, method, path, body=None, headers=None, raw=None):
+    c = http.client.HTTPConnection("127.0.0.1", e.port, timeout=10)
+    h = dict(headers or {})
+    data = raw
+    if body is not None:
+        data = json.dumps(body).encode("utf-8")
+        h.setdefault("Content-Type", "application/json")
+    c.request(method, path, body=data, headers=h)
+    r = c.getresponse()
+    out = r.status, dict(r.getheaders()), r.read()
+    c.close()
+    return out
+
+
+def jreq(e, method, path, body=None):
+    st, h, b = req(e, method, path, body)
+    return st, json.loads(b)
+
+
+def make_project_with_file(e, name="a.bin", data=b"x" * 1000):
+    pid = e.engine.start("truyện", "step")
+    folder = e.tmp / "proj"
+    folder.mkdir(exist_ok=True)
+    (folder / name).write_bytes(data)
+    (e.tmp / "workers.yaml").write_text("secret", encoding="utf-8")
+    e.store.set_project(pid, folder=str(folder))
+    return pid, folder
+
+
+def test_status_json(srv):
+    st, h, b = req(srv, "GET", "/api/trang-thai")
+    assert st == 200
+    assert h["Cache-Control"] == "no-store"
+    assert "application/json" in h["Content-Type"]
+    data = json.loads(b)
+    assert data["company"]["id"] == srv.company.id and "workers" in data
+
+
+def test_giao_then_status_shows_project(srv):
+    st, r = jreq(srv, "POST", "/api/giao", {"yeu_cau": "truyện ma", "che_do": None})
+    assert st == 200 and srv.wake.is_set()
+    _, data = jreq(srv, "GET", "/api/trang-thai")
+    assert [p["request"] for p in data["projects"]] == ["truyện ma"]
+    st, d = jreq(srv, "GET", f"/api/du-an/{r['pid']}")
+    assert st == 200 and d["project"]["id"] == r["pid"]
+
+
+def test_post_requires_json_content_type(srv):
+    st, h, b = req(srv, "POST", "/api/giao", raw=b"yeu_cau=x",
+                   headers={"Content-Type": "application/x-www-form-urlencoded"})
+    assert st == 415
+    st, h, b = req(srv, "POST", "/api/giao", raw=b"{}")
+    assert st == 415
+
+
+def test_bad_json_and_missing_fields(srv):
+    st, h, b = req(srv, "POST", "/api/giao", raw=b"{nope",
+                   headers={"Content-Type": "application/json"})
+    assert st == 400 and json.loads(b)["loi"] == "Dữ liệu gửi lên không hợp lệ"
+    st, r = jreq(srv, "POST", "/api/duyet", {"chon": 1})
+    assert st == 400 and r["loi"] == "Dữ liệu gửi lên không hợp lệ"
+    st, r = jreq(srv, "POST", "/api/giao", {"yeu_cau": 5})
+    assert st == 400
+
+
+def test_action_error_codes(srv):
+    st, r = jreq(srv, "POST", "/api/giao", {"yeu_cau": "a", "che_do": "step"})
+    pid = r["pid"]
+    st, r = jreq(srv, "POST", "/api/duyet", {"pid": pid, "chon": 1})
+    assert st == 409 and r["loi"]
+    st, r = jreq(srv, "POST", "/api/duyet", {"pid": 999})
+    assert st == 404
+    st, r = jreq(srv, "POST", "/api/giao", {"yeu_cau": " "})
+    assert st == 400
+
+
+def test_unknown_route_and_500(srv, monkeypatch):
+    assert req(srv, "GET", "/nope")[0] == 404
+    assert req(srv, "POST", "/api/nope", {})[0] == 404
+    from congty import actions
+
+    def boom(self, *a, **k):
+        raise KeyError("x")
+    monkeypatch.setattr(actions.Actions, "cai_dat", boom)
+    st, r = jreq(srv, "POST", "/api/cai-dat", {"default_mode": "auto"})
+    assert st == 500 and r["loi"] == "Lỗi máy chủ: KeyError"
+    assert "Traceback" not in json.dumps(r)
+    assert any(e.kind == "error" for e in srv.store.events())
+
+
+def test_cai_dat(srv):
+    st, r = jreq(srv, "POST", "/api/cai-dat",
+                 {"default_mode": "auto", "schedule_enabled": False})
+    assert st == 200 and r["default_mode"] == "auto" and r["schedule_enabled"] is False
+
+
+def test_file_serving_traversal_blocked(srv):
+    pid, folder = make_project_with_file(srv)
+    assert req(srv, "GET", f"/tep/{pid}/a.bin")[0] == 200
+    for p in (f"/tep/{pid}/../../workers.yaml", f"/tep/{pid}/%2e%2e/workers.yaml",
+              f"/tep/{pid}/%2e%2e/x", f"/tep/{pid}//etc/passwd",
+              f"/tep/{pid}/%2Fetc%2Fpasswd", f"/tep/{pid}/..%5Cworkers.yaml",
+              f"/tep/{pid}/sub/../a.bin", f"/tep/{pid}/", f"/tep/999/a.bin",
+              f"/tep/abc/a.bin"):
+        assert req(srv, "GET", p)[0] == 404, p
+
+
+def test_content_types(srv):
+    pid, folder = make_project_with_file(srv, "v.mp4")
+    (folder / "n.md").write_text("# xin chào", encoding="utf-8")
+    assert req(srv, "GET", f"/tep/{pid}/v.mp4")[1]["Content-Type"] == "video/mp4"
+    assert req(srv, "GET", f"/tep/{pid}/n.md")[1]["Content-Type"] == "text/plain; charset=utf-8"
+
+
+def test_range_request(srv):
+    data = bytes(range(250)) * 4
+    pid, _ = make_project_with_file(srv, "v.mp4", data)
+    st, h, b = req(srv, "GET", f"/tep/{pid}/v.mp4", headers={"Range": "bytes=100-199"})
+    assert st == 206 and len(b) == 100 and b == data[100:200]
+    assert h["Content-Range"] == "bytes 100-199/1000" and h["Accept-Ranges"] == "bytes"
+    st, h, b = req(srv, "GET", f"/tep/{pid}/v.mp4", headers={"Range": "bytes=900-"})
+    assert st == 206 and b == data[900:] and h["Content-Range"] == "bytes 900-999/1000"
+    st, h, b = req(srv, "GET", f"/tep/{pid}/v.mp4", headers={"Range": "bytes=2000-"})
+    assert st == 416
+    st, h, b = req(srv, "GET", f"/tep/{pid}/v.mp4", headers={"Range": "bytes=5-2"})
+    assert st == 416
+    st, h, b = req(srv, "GET", f"/tep/{pid}/v.mp4")
+    assert st == 200 and len(b) == 1000 and h["Accept-Ranges"] == "bytes"
+
+
+def test_mo_folder(srv):
+    pid, folder = make_project_with_file(srv)
+    st, r = jreq(srv, "POST", "/api/mo", {"pid": pid})
+    assert st == 200 and r["path"] == str(folder)
+    assert jreq(srv, "POST", "/api/mo", {"pid": 999})[0] == 404
+
+
+def test_binds_localhost_only(srv, env):
+    s = make_server(env.company, env.workers, env.store.db_path, threading.Event(), port=0)
+    try:
+        assert s.server_address[0] == "127.0.0.1"
+    finally:
+        s.server_close()
+
+
+def test_static_index_served(srv):
+    st, h, b = req(srv, "GET", "/")
+    assert st == 200 and "text/html" in h["Content-Type"]
+    assert "<title>Công ty AI</title>" in b.decode("utf-8")
+    assert req(srv, "GET", "/static/index.html")[0] == 200
+    assert req(srv, "GET", "/static/../server.py")[0] == 404
+    assert req(srv, "GET", "/static/%2e%2e/server.py")[0] == 404
+    assert req(srv, "GET", "/static/nope.js")[0] == 404

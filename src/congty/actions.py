@@ -28,11 +28,13 @@ def _read(path: Path) -> str | None:
 
 
 class Actions:
-    def __init__(self, engine: Engine, store: Store, wake: threading.Event | None = None):
+    def __init__(self, engine: Engine, store: Store, wake: threading.Event | None = None,
+                 lock: threading.Lock | None = None):
         self.engine = engine
         self.store = store
         self.wake = wake
-        self._lock = threading.Lock()  # hai lần bấm liền nhau không chạy chồng
+        # hai lần bấm liền nhau không chạy chồng (máy chủ web dùng chung một khóa cho mọi request)
+        self._lock = lock if lock is not None else threading.Lock()
 
     def _wake(self) -> None:
         if self.wake is not None:
