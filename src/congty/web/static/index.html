@@ -2,10 +2,107 @@
 <html lang="vi">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Công ty AI</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-<h1>Công ty AI</h1>
-<p>Bảng điều khiển đang được xây dựng.</p>
+<header class="thanh-tren">
+  <div class="cong-ty">
+    <h1 id="ten-cong-ty">Công ty AI</h1>
+    <div id="cong-ty-khac" class="cong-ty-khac" hidden></div>
+  </div>
+  <div id="dem" class="dem" aria-live="polite">
+    <span class="dem-muc xanh"><i class="cham"></i><b id="dem-dang-lam">0</b> đang làm</span>
+    <span class="dem-muc cam"><i class="cham"></i><b id="dem-ranh">0</b> rảnh tay</span>
+    <span class="dem-muc do"><i class="cham"></i><b id="dem-het">0</b> hết hạn mức</span>
+  </div>
+  <div class="dieu-khien">
+    <label class="o-chon">Chế độ mặc định
+      <select id="che-do-mac-dinh">
+        <option value="step">step · duyệt ý tưởng và truyện</option>
+        <option value="final">final · chỉ duyệt video</option>
+        <option value="auto">auto · không duyệt</option>
+      </select>
+    </label>
+    <label class="cong-tac" title="Bật/tắt lịch tự giao việc">
+      <span>Lịch</span>
+      <input type="checkbox" id="lich" role="switch">
+      <span class="cong-tac-nen" aria-hidden="true"></span>
+      <span id="lich-chu" class="cong-tac-chu">tắt</span>
+    </label>
+    <button type="button" id="nut-giao" class="nut chinh">+ Giao việc mới</button>
+  </div>
+</header>
+
+<div id="mat-ket-noi" class="bang-loi" role="alert" hidden>Mất kết nối với phuc-vu — đang thử lại…</div>
+<div id="thong-bao" class="thong-bao" role="status" aria-live="polite"></div>
+
+<main>
+  <section id="so-do" class="khung">
+    <div class="khung-dau">
+      <h2>SƠ ĐỒ NHÓM <span class="nhat">· trực tiếp</span></h2>
+      <div class="chu-giai">
+        <span><i class="vach xanh"></i>giao việc</span>
+        <span><i class="vach lam"></i>báo cáo</span>
+        <span><i class="vach cam"></i>rảnh tay</span>
+        <span><i class="vach do"></i>hết hạn mức</span>
+      </div>
+    </div>
+    <div id="so-do-than" class="so-do-than">
+      <svg id="duong-noi" aria-hidden="true"></svg>
+      <div class="cot-trai"><div id="truong-nhom" class="the-truong-nhom"></div></div>
+      <div class="cot-giua"></div>
+      <div id="tho" class="cot-phai"></div>
+    </div>
+  </section>
+
+  <section id="cho-duyet" class="khung" hidden>
+    <div class="khung-dau"><h2>CHỜ DUYỆT</h2></div>
+    <div id="cho-duyet-ds" class="cho-duyet-ds"></div>
+  </section>
+
+  <div class="hang-duoi">
+    <section id="du-an" class="khung">
+      <div class="khung-dau"><h2>DỰ ÁN</h2></div>
+      <div id="du-an-ds" class="du-an-ds"></div>
+    </section>
+    <section id="nhat-ky" class="khung">
+      <div class="khung-dau"><h2>NHẬT KÝ <span class="nhat">· mới nhất trên cùng</span></h2></div>
+      <ol id="nhat-ky-ds" class="nhat-ky-ds"></ol>
+    </section>
+  </div>
+</main>
+
+<dialog id="hop-giao" class="hop">
+  <form id="form-giao" method="dialog">
+    <h2>Giao việc mới</h2>
+    <label class="truong">Yêu cầu
+      <textarea id="giao-yeu-cau" rows="5" placeholder="Ví dụ: Truyện ma làng quê, giọng kể rùng rợn"></textarea>
+    </label>
+    <label class="truong">Chế độ
+      <select id="giao-che-do">
+        <option value="step">step · duyệt ý tưởng và truyện</option>
+        <option value="final">final · chỉ duyệt video</option>
+        <option value="auto">auto · không duyệt</option>
+      </select>
+    </label>
+    <div class="hang-nut">
+      <button type="button" id="giao-huy" class="nut">Hủy</button>
+      <button type="submit" id="giao-gui" class="nut chinh">Giao</button>
+    </div>
+  </form>
+</dialog>
+
+<aside id="chi-tiet" class="ngan-ben" hidden>
+  <div class="ngan-dau">
+    <h2 id="chi-tiet-tieu-de">Chi tiết</h2>
+    <button type="button" id="chi-tiet-dong" class="nut" aria-label="Đóng">Đóng</button>
+  </div>
+  <div id="chi-tiet-than" class="ngan-than"></div>
+</aside>
+
+<script src="/static/app.js"></script>
 </body>
 </html>
