@@ -85,7 +85,8 @@ def _run(args, runner, clock) -> int:
         if clock is not None:
             kwargs["clock"] = clock
         engine = Engine(company, workers, store, **kwargs)
-        clear_busy(engine, store)
+        if args.cmd in ("giao", "duyet", "chay"):
+            clear_busy(engine, store)
         cmd = args.cmd
         if cmd == "giao":
             pid = engine.start(args.yeu_cau, args.che_do)

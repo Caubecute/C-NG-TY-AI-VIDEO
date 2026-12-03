@@ -150,6 +150,13 @@ class Store:
         rows = self._conn.execute("SELECT * FROM events ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
         return [Event(r["id"], r["ts"], r["kind"], r["message"], r["pid"], r["worker_id"]) for r in rows]
 
+    def last_event(self, kind: str) -> Event | None:
+        r = self._conn.execute("SELECT * FROM events WHERE kind=? ORDER BY id DESC LIMIT 1",
+                               (kind,)).fetchone()
+        if r is None:
+            return None
+        return Event(r["id"], r["ts"], r["kind"], r["message"], r["pid"], r["worker_id"])
+
     # workers
     def worker_state(self, worker_id: str) -> WorkerState:
         row = self._conn.execute("SELECT * FROM workers WHERE worker_id=?", (worker_id,)).fetchone()

@@ -34,23 +34,22 @@ def due_runs(schedule: Schedule, last_run: datetime | None, now: datetime) -> in
     if not schedule.enabled or in_quiet_hours(now.time(), schedule.quiet_hours):
         return 0
     midnight = datetime.combine(now.date(), dtime(0, 0))
-    start = midnight if last_run is None or last_run < midnight else last_run
+    inclusive = last_run is None or last_run < midnight  # nửa đêm tính cả mốc 00:00
+    start = midnight if inclusive else last_run
     count = 0
     for t in schedule.times:
         try:
             at = datetime.combine(now.date(), _parse(t))
         except ValueError:
             continue
-        if start < at <= now:
+        if (start <= at if inclusive else start < at) and at <= now:
             count += 1
     return count
 
 
 def _last_run(store: Store) -> datetime | None:
-    for e in store.events(200):
-        if e.kind == "schedule":
-            return datetime.fromtimestamp(e.ts)
-    return None
+    e = store.last_event("schedule")
+    return datetime.fromtimestamp(e.ts) if e else None
 
 
 def clear_busy(engine: Engine, store: Store) -> None:
@@ -79,12 +78,17 @@ def serve(engine: Engine, store: Store, poll_seconds: int = 60, once: bool = Fal
     if _last_run(store) is None and engine.company.schedule.enabled:
         # lần đầu: không chạy bù các giờ đã qua trước khi bật phục vụ
         store.add_event("schedule", "Bắt đầu phục vụ")
+    last_err: str | None = None
     try:
         while True:
             try:
                 _iteration(engine, store)
+                last_err = None
             except Exception as exc:  # noqa: BLE001 - vòng phục vụ không được chết
-                store.add_event("error", f"Lỗi khi phục vụ: {exc}")
+                msg = f"Lỗi khi phục vụ: {exc}"
+                if msg != last_err:
+                    store.add_event("error", msg)
+                last_err = msg
             if once:
                 return
             _time.sleep(poll_seconds)

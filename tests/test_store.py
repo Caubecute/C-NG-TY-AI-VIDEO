@@ -70,3 +70,14 @@ def test_second_store_can_write_while_first_open(tmp_path):
     finally:
         a.close()
         b.close()
+
+
+def test_last_event_by_kind(tmp_path):
+    from congty.store import Store
+    s = Store(tmp_path / "x.db")
+    assert s.last_event("schedule") is None
+    s.add_event("schedule", "a")
+    for i in range(300):
+        s.add_event("other", str(i))
+    assert s.last_event("schedule").message == "a"
+    s.close()

@@ -95,3 +95,42 @@ def test_serve_clears_stale_busy(tmp_path):
     serve(eng, store, once=True)
     assert store.worker_state("w1").busy_project is None
     store.close()
+
+
+def test_midnight_slot_counts():
+    s = Schedule(enabled=True, times=["00:00"])
+    assert due_runs(s, None, datetime(2026, 12, 3, 0, 5)) == 1
+    assert due_runs(s, datetime(2026, 12, 2, 23, 0), datetime(2026, 12, 3, 0, 5)) == 1
+    assert due_runs(s, datetime(2026, 12, 3, 0, 1), datetime(2026, 12, 3, 9, 0)) == 0
+
+
+def test_no_replay_after_many_events(tmp_path):
+    store = Store(tmp_path / "a.db")
+    now_dt = datetime.fromtimestamp(time.time())
+    sched = Schedule(enabled=True, times=["00:00"])
+    store.add_event("schedule", "x")
+    for i in range(250):
+        store.add_event("error", f"e{i}")
+    eng = FakeEngine(sched, now_dt, store)
+    serve(eng, store, once=True)
+    assert eng.started == []
+    store.close()
+
+
+def test_serve_logs_same_error_once(tmp_path, monkeypatch):
+    store = Store(tmp_path / "a.db")
+    eng = FakeEngine(Schedule(), datetime.now(), store)
+
+    def boom():
+        raise RuntimeError("hỏng")
+    eng.resume_all = boom
+    calls = {"n": 0}
+
+    def fake_sleep(_):
+        calls["n"] += 1
+        if calls["n"] >= 5:
+            raise KeyboardInterrupt
+    monkeypatch.setattr("congty.scheduler._time.sleep", fake_sleep)
+    serve(eng, store, poll_seconds=0)
+    assert len([e for e in store.events(50) if e.kind == "error"]) == 1
+    store.close()

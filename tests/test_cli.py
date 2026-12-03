@@ -49,9 +49,13 @@ def test_cli_status_busy_and_blocked(cenv, capsys):
     store = Store(cenv / "congty.db")
     store.save_worker_state(WorkerState("chatgpt1", [], datetime(2030, 1, 1, 9, 5).timestamp(), None))
     store.close()
-    clock = Clock()
-    run(cenv, "trang-thai", clock=clock)
-    assert "hết hạn mức tới 09:05" in capsys.readouterr().out
+    store = Store(cenv / "congty.db")
+    store.save_worker_state(WorkerState("claude1", [], None, 7))
+    store.close()
+    run(cenv, "trang-thai", clock=Clock())
+    out = capsys.readouterr().out
+    assert "hết hạn mức tới 09:05" in out
+    assert "đang làm" in out  # trang-thai không xóa cờ
 
 
 def test_cli_clears_stale_busy_on_startup(cenv, capsys):
@@ -60,8 +64,10 @@ def test_cli_clears_stale_busy_on_startup(cenv, capsys):
     store.save_worker_state(WorkerState("claude1", [], None, 99))
     store.close()
     run(cenv, "trang-thai")
-    out = capsys.readouterr().out
-    assert "đang làm" not in out
+    store = Store(cenv / "congty.db")
+    assert store.worker_state("claude1").busy_project == 99
+    store.close()
+    run(cenv, "chay")
     store = Store(cenv / "congty.db")
     assert store.worker_state("claude1").busy_project is None
     store.close()
