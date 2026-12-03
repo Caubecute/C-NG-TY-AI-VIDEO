@@ -73,6 +73,20 @@ def _parse_range(header: str, size: int) -> tuple[int, int] | None:
     return start, min(end, size - 1)
 
 
+class _Server(ThreadingHTTPServer):
+    """Cửa sổ dòng lệnh của chủ công ty phải yên: khách ngắt kết nối thì im lặng,
+    lỗi khác chỉ in một dòng (không traceback)."""
+
+    def handle_error(self, request, client_address) -> None:
+        exc = sys.exc_info()[1]
+        if exc is None or isinstance(exc, _CLIENT_GONE):
+            return
+        try:
+            print(f"Lỗi máy chủ web: {type(exc).__name__}: {exc}", file=sys.stderr)
+        except Exception:
+            pass
+
+
 def make_server(company, workers, db_path: Path, wake: threading.Event,
                 host: str = "127.0.0.1", port: int = 8765,
                 clock=datetime.now) -> ThreadingHTTPServer:
@@ -343,7 +357,7 @@ def make_server(company, workers, db_path: Path, wake: threading.Event,
 
             self._guard(f)
 
-    return ThreadingHTTPServer((host, port), Handler)
+    return _Server((host, port), Handler)
 
 
 def start_in_thread(server: ThreadingHTTPServer) -> threading.Thread:

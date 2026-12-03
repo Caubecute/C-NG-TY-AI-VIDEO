@@ -225,3 +225,33 @@ def test_stalled_download_is_silent_disconnect(env):
     finally:
         server.shutdown()
         server.server_close()
+
+
+@pytest.mark.parametrize("exc", [BrokenPipeError(), ConnectionResetError(),
+                                 ConnectionAbortedError(), TimeoutError("timed out")])
+def test_handle_error_quiet_for_client_aborts(srv, capsys, exc):
+    server = make_server(srv.company, srv.workers, srv.store.db_path, threading.Event(), port=0)
+    try:
+        try:
+            raise exc
+        except Exception:
+            server.handle_error(None, ("127.0.0.1", 1234))
+    finally:
+        server.server_close()
+    cap = capsys.readouterr()
+    assert cap.out == "" and cap.err == ""
+
+
+def test_handle_error_one_line_for_other_errors(srv, capsys):
+    server = make_server(srv.company, srv.workers, srv.store.db_path, threading.Event(), port=0)
+    try:
+        try:
+            raise ValueError("hỏng")
+        except Exception:
+            server.handle_error(None, ("127.0.0.1", 1234))
+    finally:
+        server.server_close()
+    cap = capsys.readouterr()
+    text = cap.out + cap.err
+    assert "Traceback" not in text
+    assert len(text.strip().splitlines()) == 1 and "ValueError" in text
