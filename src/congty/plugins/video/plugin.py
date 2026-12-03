@@ -16,6 +16,9 @@ from congty.plugins.video.subtitles import chunk_words, write_ass
 from congty.plugins.video.tts import synthesize
 
 
+MOODS_NOTE = "Các loại clip có sẵn (chọn đúng một tên cho mood): "
+
+
 def clean_narration(md: str) -> str:
     lines = []
     for line in md.splitlines():
@@ -39,6 +42,14 @@ class VideoPlugin:
     def check(self, company) -> list[str]:
         """Kiểm tra môi trường trước khi nhận việc (danh sách lỗi kèm cách sửa)."""
         return preflight.check_environment(company)
+
+    def prompt_notes(self, company, dept_id: str) -> str | None:
+        """Cho Phòng Đạo diễn biết các loại clip (thư mục con của gameplay) đang có."""
+        if dept_id != "dao_dien":
+            return None
+        gp = Path(company.video.gameplay_dir)
+        moods = sorted(p.name for p in gp.iterdir() if p.is_dir()) if gp.is_dir() else []
+        return MOODS_NOTE + (", ".join(moods) if moods else "bất kỳ")
 
     def run(self, ctx: ToolContext) -> ToolResult:
         try:

@@ -114,6 +114,10 @@ class StubVideo:
     def __init__(self):
         self.runs = 0
         self.fail: str | None = None
+        self.notes: dict[str, str] = {}
+
+    def prompt_notes(self, company, dept_id):
+        return self.notes.get(dept_id)
 
     def run(self, ctx):
         self.runs += 1
@@ -582,3 +586,12 @@ def test_retry_only_from_error(env):
     with pytest.raises(ValueError) as exc:
         env.engine.retry(pid)
     assert "lỗi" in str(exc.value)
+
+
+def test_plugin_prompt_notes_injected_into_department_prompt(env):
+    env.video.notes = {"dao_dien": "Các loại clip có sẵn (chọn đúng một tên cho mood): toi, hang"}
+    pid = env.engine.start("Truyện ma", "auto")
+    assert env.engine.advance(pid) == "done"
+    dd = env.runner.dept_prompts("dao_dien")[0]
+    assert "Các loại clip có sẵn (chọn đúng một tên cho mood): toi, hang" in dd
+    assert "Các loại clip có sẵn" not in env.runner.dept_prompts("content")[0]

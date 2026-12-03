@@ -82,3 +82,20 @@ def test_plugin_produces_all_files(tmp_path, monkeypatch):
 
 def test_done_message_for_final_review_toast():
     assert VideoPlugin.done_message == "Video xong"
+
+
+def test_prompt_notes_list_gameplay_moods(tmp_path):
+    gp = tmp_path / "gp"
+    for name in ("toi", "hang", "ban-ngay"):
+        (gp / name).mkdir(parents=True)
+    (gp / "le.mp4").write_bytes(b"x")
+    vp_ = VideoPlugin()
+    note = vp_.prompt_notes(_company(tmp_path), "dao_dien")
+    assert note == "Các loại clip có sẵn (chọn đúng một tên cho mood): ban-ngay, hang, toi"
+    assert vp_.prompt_notes(_company(tmp_path), "content") is None
+
+
+def test_prompt_notes_any_when_no_subfolders(tmp_path):
+    (tmp_path / "gp").mkdir()
+    note = VideoPlugin().prompt_notes(_company(tmp_path), "dao_dien")
+    assert note == "Các loại clip có sẵn (chọn đúng một tên cho mood): bất kỳ"

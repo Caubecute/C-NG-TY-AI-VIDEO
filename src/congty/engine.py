@@ -353,6 +353,9 @@ class Engine:
                      status: str | None) -> str:
         folder = Path(p.folder)
         base = _read(Path(self.company.dir) / "prompts" / dept.prompt_file)
+        notes = self._plugin_notes(dept.id)
+        if notes:
+            base = base.rstrip() + "\n\n" + "\n".join(notes)
         past, excluded = None, None
         if dept.id == "y_tuong":
             past = [q.title for q in self.store.list_projects("done")
@@ -374,6 +377,21 @@ class Engine:
             feedback = hist[-1] if hist else None
         return compose_prompt(base, p.request, past_titles=past, excluded=excluded,
                               earlier=earlier, next_instructions=instructions, feedback=feedback)
+
+    def _plugin_notes(self, dept_id: str) -> list[str]:
+        """Ghi chú lúc chạy mà plugin công cụ muốn thêm vào prompt của một phòng."""
+        notes: list[str] = []
+        for s in self.company.pipeline:
+            if s.type != "tool" or not s.plugin:
+                continue
+            try:
+                hook = getattr(get_plugin(s.plugin), "prompt_notes", None)
+                note = hook(self.company, dept_id) if hook else None
+            except Exception:  # noqa: BLE001 - ghi chú chỉ là phụ, không làm hỏng bước
+                note = None
+            if note:
+                notes.append(note)
+        return notes
 
     def _earlier_output(self, folder: Path, dept: Department, ctx: dict) -> list[tuple[str, str]]:
         text = _read(folder / dept.output_file)
