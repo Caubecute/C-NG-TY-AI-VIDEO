@@ -86,7 +86,7 @@ Trước khi `giao`, `thu-lai` hoặc `phuc-vu`, chương trình kiểm tra: đ�
 
 Tại một thời điểm chỉ một tiến trình được làm tiếp dự án (chương trình dùng file khóa `companies/video_ai/congty.lock`). Nếu `phuc-vu` đang chạy nền:
 
-- `giao` chỉ ghi nhận việc mới, `duyet` chỉ ghi nhận quyết định duyệt, `thu-lai` chỉ đánh dấu chạy lại, rồi in "phuc-vu đang chạy, sẽ tự làm tiếp." — `phuc-vu` sẽ làm tiếp trong vòng khoảng một phút.
+- `giao` chỉ ghi nhận việc mới, `duyet` chỉ ghi nhận quyết định duyệt, `thu-lai` chỉ đánh dấu chạy lại, rồi in "phuc-vu đang chạy, sẽ tự làm tiếp." — `phuc-vu` sẽ làm tiếp ở lần kiểm tra kế tiếp (mỗi phút một lần, hoặc ngay khi xong việc đang làm).
 - `chay` không làm gì, chỉ in thông báo đó.
 - Chạy thêm một `phuc-vu` thứ hai sẽ bị từ chối. Ngược lại, nếu đang có một lệnh `giao`/`duyet`/`chay`/`thu-lai` chạy dở thì `phuc-vu` cũng từ chối: đợi lệnh đó xong rồi bật lại.
 
