@@ -61,6 +61,6 @@ def upload(post: Post, account: Account, token: str, file_path: Path,
     try:
         url = request_json("GET", f"{api}/{mid}", headers=auth,
                            params={"fields": "permalink"}).get("permalink")
-    except PlatformError:
+    except Exception:  # noqa: BLE001 - bài đã lên: lỗi gì ở đây cũng không được làm đăng lại
         url = None
     return UploadResult(mid, str(url) if url else None)

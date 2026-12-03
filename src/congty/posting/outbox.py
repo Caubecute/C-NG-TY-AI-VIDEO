@@ -433,16 +433,21 @@ def _process_one(store: Store, secrets: SecretsStore, uploaders: dict[str, Uploa
         return  # vừa bị hủy / đổi trạng thái
     try:
         token = oauth.access_token(account.id, store, secrets)
-        res = upload(post, account, token, path, settings)
     except PlatformError as exc:
         _failed(store, post, account, exc.message, exc.permanent, now, log,
                 retry_after=getattr(exc, "retry_after", None))
         return
-    except Exception as exc:  # noqa: BLE001 - lỗi bất ngờ khi tải: coi như tạm thời
+    except Exception as exc:  # noqa: BLE001 - chưa gửi gì lên nền tảng: tạm thời, thử lại
         _failed(store, post, account, f"{type(exc).__name__}: {exc}"[:300], False, now, log)
         return
-    # Từ đây nền tảng có thể đã nhận video: lỗi nào cũng để process_due chuyển sang `loi`
-    # với RECOVER_MESSAGE (không tự đăng lại).
+    try:
+        res = upload(post, account, token, path, settings)
+    except PlatformError as exc:  # bộ tải lên tự phân loại (RECOVER sau điểm cam kết)
+        _failed(store, post, account, exc.message, exc.permanent, now, log,
+                retry_after=getattr(exc, "retry_after", None))
+        return
+    # Lỗi khác (không phải PlatformError) từ bộ tải lên, và mọi lỗi từ đây: nền tảng có thể đã
+    # nhận video → process_due chuyển sang `loi` với RECOVER_MESSAGE (không tự đăng lại).
     if getattr(res, "remote_id", None) is None:
         raise TypeError("bộ tải lên không trả kết quả hợp lệ")
     _set(store, post.id, "dang_tai", status="da_dang", remote_id=str(res.remote_id),

@@ -902,6 +902,23 @@ def test_instagram_permalink_4xx_after_publish_still_success(fake, up, tmp_path)
     assert res.remote_id.startswith("igm") and res.url is None
 
 
+def test_instagram_permalink_unexpected_exception_after_publish_still_success(
+        fake, up, tmp_path, monkeypatch):
+    """Lỗi bất ngờ (không phải PlatformError) khi hỏi permalink: bài đã lên → vẫn thành công."""
+    import congty.posting.uploaders.instagram as ig
+    real = ig.request_json
+
+    def flaky(method, url, **kw):
+        if method == "GET" and (kw.get("params") or {}).get("fields") == "permalink":
+            raise ValueError("dữ liệu lạ")
+        return real(method, url, **kw)
+
+    monkeypatch.setattr(ig, "request_json", flaky)
+    fake.ig_status_seq = ["FINISHED"]
+    res, _ = run(up, "instagram", tmp_path, 1000, kind="reel")
+    assert res.remote_id.startswith("igm") and res.url is None
+
+
 @pytest.mark.parametrize("data", [
     {"error": 5}, {"error": {"code": 100, "error_subcode": [1]}},
     {"error": {"code": 403, "errors": 7}}, {"error": {"code": 403, "errors": [{"reason": []}]}},

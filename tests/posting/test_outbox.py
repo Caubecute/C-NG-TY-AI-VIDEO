@@ -358,14 +358,38 @@ def test_missing_file_is_permanent_loi(st, secrets):
     assert p.status == "loi" and "ban_dai.mp4" in p.error and up.calls == []
 
 
-def test_unexpected_uploader_exception_is_temporary(st, secrets):
+def test_unexpected_uploader_exception_is_recover_loi(st, secrets):
+    """Lỗi bất ngờ (không phải PlatformError) từ bộ tải lên: không biết nền tảng đã nhận video
+    chưa → `loi` với RECOVER_MESSAGE, không tự tải lại (tránh đăng trùng)."""
     pid = make_project(st, st.tmp, parts=0)
     yt = account(st, "youtube")
     give_token(secrets, yt)
     [i] = enqueue_project(pid, [yt.id], st, T0, 3)
-    process_due(st, secrets, {"youtube": Uploader(lambda post: ValueError("bất ngờ"))}, T0)
+    up = Uploader(lambda post: ValueError("bất ngờ"))
+    process_due(st, secrets, {"youtube": up}, T0)
     p = get_post(st, i)
-    assert (p.status, p.attempts) == ("cho", 1) and "bất ngờ" in p.error
+    assert (p.status, p.error, p.next_try_at) == ("loi", RECOVER_MESSAGE, None)
+    assert any("bất ngờ" in e.message and RECOVER_MESSAGE in e.message for e in st.events(20))
+    process_due(st, secrets, {"youtube": up}, T0 + 9 * H)
+    assert len(up.calls) == 1  # không tải lại
+
+
+def test_unexpected_token_exception_is_temporary(st, secrets, monkeypatch):
+    """Lỗi bất ngờ khi lấy mã đăng nhập (vd. tệp bí mật đang bị khóa): chưa gửi gì lên nền
+    tảng → tạm thời, thử lại theo lịch."""
+    from congty.secrets_store import SecretsBusy
+    pid = make_project(st, st.tmp, parts=0)
+    yt = account(st, "youtube")
+    [i] = enqueue_project(pid, [yt.id], st, T0, 3)
+
+    def busy(account_id, store, sec):
+        raise SecretsBusy(sec.path)
+    monkeypatch.setattr(outbox.oauth, "access_token", busy)
+    up = Uploader()
+    process_due(st, secrets, {"youtube": up}, T0)
+    p = get_post(st, i)
+    assert (p.status, p.attempts, p.next_try_at) == ("cho", 1, T0 + 300)
+    assert "chương trình khác giữ" in p.error and up.calls == []
 
 
 # ---------------------------------------------------------------- tự đăng
