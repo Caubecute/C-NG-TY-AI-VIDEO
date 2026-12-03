@@ -30,14 +30,34 @@ def repo_root() -> Path | None:
 CRYPTPROTECT_UI_FORBIDDEN = 0x1  # máy chủ chạy nền: không bao giờ hiện hộp thoại
 
 
-class SecretsCorrupt(RuntimeError):
+class SecretsError(RuntimeError):
+    """Lỗi tệp bí mật có thông báo tiếng Việt cho chủ dự án (tệp nào, phải làm gì)."""
+
+    status = 500
+
+    def __init__(self, path: Path, message: str):
+        super().__init__(message)
+        self.path = path
+
+
+class SecretsCorrupt(SecretsError):
     """Tệp bí mật hỏng / không giải mã được (vd. đổi máy, đổi hồ sơ Windows)."""
 
     def __init__(self, path: Path):
-        super().__init__(
-            f"Tệp bí mật bị hỏng hoặc không đọc được: {path}. "
-            "Hãy xóa tệp này, rồi nhập lại mã ứng dụng và kết nối lại các tài khoản.")
-        self.path = path
+        super().__init__(path,
+                         f"Tệp bí mật bị hỏng hoặc không đọc được: {path}. "
+                         "Hãy xóa tệp này, rồi nhập lại mã ứng dụng và kết nối lại các tài khoản.")
+
+
+class SecretsBusy(SecretsError):
+    """Windows: chương trình khác (diệt virus, sao lưu, đồng bộ) đang giữ tệp → PermissionError.
+    Tệp vẫn tốt: không khuyên xóa, chỉ thử lại sau."""
+
+    status = 503
+
+    def __init__(self, path: Path):
+        super().__init__(path,
+                         f"Tệp bí mật đang bị chương trình khác giữ — thử lại sau ít phút: {path}")
 
 
 def _win_api():  # pragma: no cover - chỉ chạy trên Windows
@@ -117,6 +137,8 @@ class SecretsStore:
             raw = self.path.read_bytes()
         except FileNotFoundError:
             return {}
+        except PermissionError:
+            raise SecretsBusy(self.path) from None
         except OSError:
             raise SecretsCorrupt(self.path) from None
         try:
@@ -145,11 +167,13 @@ class SecretsStore:
                 f.flush()
                 os.fsync(f.fileno())
             os.replace(tmp, self.path)
-        except BaseException:
+        except BaseException as exc:
             try:
                 os.unlink(tmp)
             except OSError:
                 pass
+            if isinstance(exc, PermissionError):
+                raise SecretsBusy(self.path) from None
             raise
 
     def get(self, key: str) -> dict | None:

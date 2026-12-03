@@ -198,3 +198,45 @@ def test_dpapi_flags_signatures_and_error_code(monkeypatch):
         assert f.argtypes is not None and len(f.argtypes) == 7 and f.restype is not None
         assert f.calls[-1][5] == secrets_store.CRYPTPROTECT_UI_FORBIDDEN == 0x1
     assert Kernel32.LocalFree.calls == []  # thất bại: không giải phóng con trỏ NULL
+
+
+def test_locked_file_on_read_is_busy_not_corrupt(tmp_path, monkeypatch):
+    """Windows: chương trình khác (diệt virus, sao lưu) giữ tệp → PermissionError. Không
+    khuyên xóa tệp (xóa sẽ mất mọi tài khoản), chỉ bảo thử lại sau."""
+    path = tmp_path / "secrets.json"
+    s = SecretsStore(path)
+    s.set("a", {"x": "1"})
+    before = path.read_bytes()
+    real = Path.read_bytes
+
+    def locked(self):
+        if self == path:
+            raise PermissionError(13, "The process cannot access the file")
+        return real(self)
+
+    monkeypatch.setattr(Path, "read_bytes", locked)
+    for call in (lambda: s.get("a"), lambda: s.set("a", {"x": "2"}), lambda: s.delete("a")):
+        with pytest.raises(secrets_store.SecretsBusy) as ei:
+            call()
+        assert not isinstance(ei.value, secrets_store.SecretsCorrupt)
+        assert isinstance(ei.value, secrets_store.SecretsError)
+        msg = str(ei.value)
+        assert "đang bị chương trình khác giữ" in msg and "thử lại sau ít phút" in msg
+        assert "xóa" not in msg.lower() and str(path) in msg
+    monkeypatch.undo()
+    assert path.read_bytes() == before
+
+
+def test_locked_file_on_replace_is_busy(tmp_path, monkeypatch):
+    path = tmp_path / "secrets.json"
+    s = SecretsStore(path)
+    s.set("a", {"x": "1"})
+
+    def locked(src, dst):
+        raise PermissionError(13, "Access is denied")
+
+    monkeypatch.setattr(secrets_store.os, "replace", locked)
+    with pytest.raises(secrets_store.SecretsBusy):
+        s.set("a", {"x": "2"})
+    monkeypatch.undo()
+    assert s.get("a") == {"x": "1"} and not list(tmp_path.glob("*.tmp"))

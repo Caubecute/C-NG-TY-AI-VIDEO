@@ -18,7 +18,7 @@ from ..actions import Actions, ActionError
 from ..engine import Engine
 from ..posting import oauth
 from ..posting.http import PlatformError
-from ..secrets_store import SecretsCorrupt, SecretsStore
+from ..secrets_store import SecretsError, SecretsStore
 from ..snapshot import snapshot
 from ..store import Store
 
@@ -204,8 +204,8 @@ def make_server(company, workers, db_path: Path, wake: threading.Event,
                               if exc.permanent else "Chưa lưu gì — thử lại sau ít phút.")
                     self._page(502, fail, [f"Nền tảng trả lỗi: {exc.message}", advice],
                                error=True)
-                except SecretsCorrupt as exc:
-                    self._page(500, fail, [str(exc)], error=True)
+                except SecretsError as exc:
+                    self._page(exc.status, fail, [str(exc)], error=True)
                 except ActionError as exc:
                     self._page(exc.status, fail, [str(exc)], error=True)
                 except _CLIENT_GONE:
@@ -297,8 +297,8 @@ def make_server(company, workers, db_path: Path, wake: threading.Event,
                     fn(store, engine, actions)
                 except ActionError as exc:
                     self._err(exc.status, str(exc))
-                except SecretsCorrupt as exc:  # thông báo rõ: tệp nào, phải làm gì
-                    self._err(500, str(exc))
+                except SecretsError as exc:  # thông báo rõ: tệp nào, phải làm gì
+                    self._err(exc.status, str(exc))
                 except _BadRequest:
                     self._err(400, BAD_DATA)
                 except _CLIENT_GONE:

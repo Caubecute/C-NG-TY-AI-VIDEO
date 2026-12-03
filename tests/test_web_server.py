@@ -1,6 +1,7 @@
 import http.client
 import json
 import threading
+from pathlib import Path
 
 import pytest
 
@@ -350,3 +351,21 @@ def test_tai_khoan_corrupt_secrets_500_with_clear_message(srv_tk):
                  {"nen_tang": "meta", "client_id": "1234567890123", "client_secret": "s"})
     assert st == 500 and r["loi"] == msg
     assert path.read_bytes() == b"{hong"
+
+
+def test_tai_khoan_locked_secrets_503_says_retry(srv_tk, monkeypatch):
+    e = srv_tk
+    path = (e.tmp / "sec" / "secrets.json").resolve()
+    real = Path.read_bytes
+
+    def locked(self):
+        if Path(self).resolve() == path:
+            raise PermissionError(13, "The process cannot access the file")
+        return real(self)
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"{}")
+    monkeypatch.setattr(Path, "read_bytes", locked)
+    st, h, b = req(e, "GET", "/api/tai-khoan")
+    msg = json.loads(b)["loi"]
+    assert st == 503 and "đang bị chương trình khác giữ" in msg and "xóa" not in msg.lower()
