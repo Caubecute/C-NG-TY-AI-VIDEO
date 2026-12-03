@@ -554,7 +554,9 @@ def test_routes(env):
 
 
 # ---------------------------------------------------------------- sửa sau review
-def test_auto_post_skips_accounts_needing_relogin(env):
+def test_auto_post_queues_accounts_needing_relogin_too(env):
+    """Tài khoản đang cần đăng nhập lại vẫn được xếp bài (giữ Chờ, đăng sau khi đăng nhập
+    lại — như HUONG_DAN mục 12 hứa), không bị bỏ qua âm thầm."""
     ok = acc.upsert_account(env.store, "youtube", "UC1", "Kênh A")
     bad = acc.upsert_account(env.store, "youtube", "UC2", "Kênh B")
     for a in (ok, bad):
@@ -563,7 +565,12 @@ def test_auto_post_skips_accounts_needing_relogin(env):
     outbox.install_auto_post(env.engine, env.store)
     pid = env.engine.start("Truyện", "auto")
     assert env.engine.advance(pid) == "done"
-    assert {p.account_id for p in list_posts(env.store)} == {ok.id}
+    now = env.clock().timestamp()
+    assert {p.account_id for p in list_posts(env.store)} == {ok.id, bad.id}
+    assert all(p.status == "cho" for p in list_posts(env.store))
+    assert [p.account_id for p in due_posts(env.store, now)] == [ok.id]  # chờ đăng nhập lại
+    acc.set_status(env.store, bad.id, "ok")  # đăng nhập lại
+    assert bad.id in [p.account_id for p in due_posts(env.store, now)]
 
 
 def test_later_part_waits_while_earlier_in_backoff(st, secrets):

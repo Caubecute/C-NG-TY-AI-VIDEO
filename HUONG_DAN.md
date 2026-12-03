@@ -265,7 +265,7 @@ Thanh trên cùng có bốn trang: **Tổng quan**, **Đăng bài**, **Tài kho�
 ![Trang Đăng bài](docs/screenshots/dang-bai.png)
 
 - Mỗi tài khoản đã thêm hiện ở trang **Tài khoản** kèm trạng thái ("Đang hoạt động", "Đang hoạt động · còn N ngày" cho tài khoản có hạn như Instagram, "Còn N ngày" hoặc "Hết hạn trong hôm nay" khi sắp hết hạn, "Cần đăng nhập lại"), công tắc **Tự đăng** và nút **Gỡ** (bấm lần nữa để xác nhận gỡ).
-- Bật **Tự đăng** cho tài khoản nào thì **mỗi dự án vừa xong** sẽ tự xếp bài lên tài khoản đó. Tài khoản đang "Cần đăng nhập lại" thì bị bỏ qua (xem mục 12). `phuc-vu` (hoặc bảng điều khiển đang chạy) phải đang bật thì bài mới được đăng.
+- Bật **Tự đăng** cho tài khoản nào thì **mỗi dự án vừa xong** sẽ tự xếp bài lên tài khoản đó. Tài khoản đang "Cần đăng nhập lại" vẫn được xếp bài: bài giữ ở **Chờ** và đăng sau khi bạn đăng nhập lại (xem mục 12). `phuc-vu` (hoặc bảng điều khiển đang chạy) phải đang bật thì bài mới được đăng.
 - Muốn đăng thủ công một dự án: bấm **Chi tiết** ở dòng dự án, cuối ngăn chi tiết có mục **ĐĂNG**: tick các tài khoản rồi bấm **Đăng**. Bài của dự án hiện ngay bên dưới.
 - Bài nào lên đâu: `ban_dai.mp4` đăng lên **YouTube** (video dài); mỗi `phan_XX.mp4` đăng lên **YouTube Shorts**, **TikTok**, **Facebook Reels** (Trang) và **Instagram Reels**, theo các tài khoản bạn đã thêm.
 - **Khoảng cách đăng**: video dài đăng ngay, các phần đăng lần lượt Phần 1, Phần 2, ... cách nhau một khoảng. Chỉnh ở trang **Cài đặt → Khoảng cách đăng (giờ)**, từ 0 đến 48, mặc định 3. Mỗi tài khoản có hàng riêng, ví dụ YouTube: video dài ngay, Phần 1 sau 3 giờ, Phần 2 sau 6 giờ. Bài trễ giờ (ví dụ lúc máy tắt) thì bài đầu của tài khoản đăng ngay, các bài còn lại tính giãn cách lại từ lúc đó.

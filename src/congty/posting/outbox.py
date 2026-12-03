@@ -298,10 +298,12 @@ def enqueue_project(pid: int, account_ids: list[int], store: Store, now: float,
 
 
 def install_auto_post(engine, store: Store) -> None:
-    """Gắn hook: dự án xong → xếp hàng cho các tài khoản bật tự đăng."""
+    """Gắn hook: dự án xong → xếp hàng cho các tài khoản bật tự đăng — kể cả tài khoản đang
+    cần đăng nhập lại (bài giữ `cho`, due_posts bỏ qua tới khi đăng nhập lại; respace_overdue
+    giãn cách lại nên không dồn một lúc)."""
 
     def hook(pid: int) -> None:
-        ids = [a.id for a in _acc.list_accounts(store) if a.auto_post and a.status == "ok"]
+        ids = [a.id for a in _acc.list_accounts(store) if a.auto_post]
         if ids:
             enqueue_project(pid, ids, store, engine.clock().timestamp(), spacing_hours(store))
 
