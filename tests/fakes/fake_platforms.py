@@ -14,6 +14,8 @@ Dùng:
 from __future__ import annotations
 
 import base64
+import email.parser
+import email.policy
 import hashlib
 import json
 import re
@@ -84,7 +86,20 @@ class FakePlatforms:
         self.meta_long_expires_in = 60 * 86400
         self.refresh_ok = {"youtube": True, "tiktok": True}
         self.issued: dict[str, list[str]] = {p: [] for p in PLATFORM_NAMES}  # access token đã cấp
+        # ---- tải lên (Task 6): test đổi tùy ý
+        self.uploads: dict[str, dict] = {}        # phiên tải lên → {"data": bytearray, ...}
+        self.tiktok_privacy_options = ["PUBLIC_TO_EVERYONE", "MUTUAL_FOLLOW_FRIENDS", "SELF_ONLY"]
+        self.tiktok_username = "truyen_ma_tt"
+        # trạng thái trả lần lượt (giữ phần tử cuối mãi)
+        self.tiktok_status_seq = ["PROCESSING_UPLOAD", "PUBLISH_COMPLETE"]
+        self.tiktok_fail_reason = ""
+        self.tiktok_post_ids: list[int] = []      # publicaly_available_post_id khi xong
+        self.ig_status_seq = ["IN_PROGRESS", "FINISHED"]
+        self.ig_status_text = ""
+        self.fb_transfer_chunk = 4 * 1024 * 1024  # Graph tự chọn cỡ khúc (start/end_offset)
+        self._seq = 0
         self._install_oauth_routes()
+        self._install_upload_routes()
         fake = self
 
         class H(BaseHTTPRequestHandler):
@@ -107,9 +122,12 @@ class FakePlatforms:
         return f"http://127.0.0.1:{self.server.server_address[1]}"
 
     def urls(self) -> dict[str, dict[str, str]]:
-        return {p: {"auth_url": f"{self.base}/{p}/auth", "token_url": f"{self.base}/{p}/token",
-                    "api_base": f"{self.base}/{p}/api", "upload_base": f"{self.base}/{p}/upload"}
-                for p in PLATFORM_NAMES}
+        out = {p: {"auth_url": f"{self.base}/{p}/auth", "token_url": f"{self.base}/{p}/token",
+                   "api_base": f"{self.base}/{p}/api", "upload_base": f"{self.base}/{p}/upload"}
+               for p in PLATFORM_NAMES}
+        for p in ("facebook", "instagram"):
+            out[p]["rupload_base"] = f"{self.base}/{p}/rupload"
+        return out
 
     def start(self) -> "FakePlatforms":
         threading.Thread(target=self.server.serve_forever, args=(0.05,), daemon=True,
@@ -286,3 +304,266 @@ class FakePlatforms:
         if not self._authorized(r) or not r.bearer.startswith("EAALONG"):
             return 400, {"error": {"message": "Invalid OAuth access token", "code": 190}}
         return 200, {"data": self.meta_pages}
+
+
+    # ------------------------------------------------------------ tải lên (Task 6)
+    def _install_upload_routes(self) -> None:
+        F = FakePlatforms
+        self.add_route("youtube", "POST", r"/upload/videos", F._yt_init)
+        self.add_route("youtube", "PUT", r"/upload/videos", F._yt_put)
+        self.add_route("tiktok", "POST", r"/api/post/publish/creator_info/query/", F._tt_creator)
+        self.add_route("tiktok", "POST", r"/api/post/publish/video/init/", F._tt_init)
+        self.add_route("tiktok", "PUT", r"/upload-video/([^/]+)", F._tt_put)
+        self.add_route("tiktok", "POST", r"/api/post/publish/status/fetch/", F._tt_status)
+        self.add_route("facebook", "POST", r"/api/([^/]+)/video_reels", F._fb_reels)
+        self.add_route("facebook", "POST", r"/upload/([^/]+)/videos", F._fb_page_video)
+        for p in ("facebook", "instagram"):
+            self.add_route(p, "POST", r"/rupload/(video-upload|ig-api-upload)/([^/]+)/([^/]+)",
+                           F._rupload)
+        self.add_route("instagram", "POST", r"/api/([^/]+)/media", F._ig_create)
+        self.add_route("instagram", "POST", r"/api/([^/]+)/media_publish", F._ig_publish)
+        self.add_route("instagram", "GET", r"/api/([^/]+)", F._ig_get)
+
+    def _next_id(self, prefix: str) -> str:
+        with self._lock:
+            self._seq += 1
+            return f"{prefix}{self._seq}"
+
+    def bytes_of(self, session: str) -> bytes:
+        return bytes(self.uploads[session]["data"])
+
+    @staticmethod
+    def _range(h: str) -> tuple[int, int, int] | None:
+        m = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)", h or "")
+        return tuple(int(x) for x in m.groups()) if m else None  # type: ignore[return-value]
+
+    # ---- YouTube resumable
+    def _yt_init(self, r: Req):
+        if not self._authorized(r):
+            return 401, {"error": {"code": 401, "message": "Invalid Credentials"}}
+        if r.query.get("uploadType") != "resumable" or r.query.get("part") != "snippet,status":
+            return 400, {"error": {"code": 400, "message": "fake: query sai"}}
+        size = int(r.headers.get("x-upload-content-length") or -1)
+        if size <= 0 or not r.headers.get("x-upload-content-type"):
+            return 400, {"error": {"code": 400, "message": "fake: thiếu X-Upload-Content-*"}}
+        sid = self._next_id("yts")
+        self.uploads[sid] = {"data": bytearray(), "size": size, "meta": r.json}
+        loc = f"{self.base}/youtube/upload/videos?uploadType=resumable&upload_id={sid}"
+        return 200, b"", {"Location": loc}
+
+    def _yt_put(self, r: Req):
+        if not self._authorized(r):
+            return 401, {"error": {"code": 401, "message": "Invalid Credentials"}}
+        up = self.uploads.get(r.query.get("upload_id", ""))
+        rng = self._range(r.headers.get("content-range", ""))
+        if up is None or rng is None:
+            return 404, {"error": {"code": 404, "message": "fake: phiên không có"}}
+        first, last, total = rng
+        if first != len(up["data"]) or total != up["size"] or last - first + 1 != len(r.body):
+            return 400, {"error": {"code": 400, "message": "fake: Content-Range sai"}}
+        up["data"] += r.body
+        if len(up["data"]) < total:
+            return 308, b"", {"Range": f"bytes=0-{len(up['data']) - 1}"}
+        vid = self._next_id("ytvid")
+        up["video_id"] = vid
+        return 201, {"kind": "youtube#video", "id": vid, **(up["meta"] or {})}
+
+    # ---- TikTok
+    def _tt_err(self, status: int, code: str, msg: str = ""):
+        return status, {"error": {"code": code, "message": msg, "log_id": "x"}}
+
+    def _tt_creator(self, r: Req):
+        if not self._authorized(r):
+            return self._tt_err(401, "access_token_invalid", "invalid token")
+        return 200, {"data": {"creator_username": self.tiktok_username,
+                              "creator_nickname": "Truyện Ma",
+                              "privacy_level_options": list(self.tiktok_privacy_options),
+                              "comment_disabled": False, "duet_disabled": False,
+                              "stitch_disabled": True, "max_video_post_duration_sec": 600},
+                     "error": {"code": "ok", "message": "", "log_id": "x"}}
+
+    def _tt_init(self, r: Req):
+        if not self._authorized(r):
+            return self._tt_err(401, "access_token_invalid", "invalid token")
+        j = r.json or {}
+        post, src = j.get("post_info") or {}, j.get("source_info") or {}
+        if post.get("privacy_level") not in self.tiktok_privacy_options:
+            return self._tt_err(403, "privacy_level_option_mismatch", "privacy sai")
+        size, chunk, count = (src.get("video_size"), src.get("chunk_size"),
+                              src.get("total_chunk_count"))
+        if src.get("source") != "FILE_UPLOAD" or not all(isinstance(x, int) for x in
+                                                         (size, chunk, count)):
+            return self._tt_err(400, "invalid_param", "source_info sai")
+        mb5, mb64 = 5 * 1000 * 1000, 64 * 1000 * 1000
+        ok = (count == max(1, size // chunk) and 1 <= count <= 1000
+              and (chunk == size if size < mb5 else mb5 <= chunk <= mb64)
+              and size - chunk * (count - 1) <= 128 * 1000 * 1000)
+        if not ok:
+            return self._tt_err(400, "invalid_param", "chunk sai")
+        pid = self._next_id("v_pub_file~")
+        self.uploads[pid] = {"data": bytearray(), "size": size, "chunk": chunk, "count": count,
+                             "post_info": post, "status_seq": list(self.tiktok_status_seq)}
+        return 200, {"data": {"publish_id": pid,
+                              "upload_url": f"{self.base}/tiktok/upload-video/{pid}?upload_token=u"},
+                     "error": {"code": "ok", "message": "", "log_id": "x"}}
+
+    def _tt_put(self, r: Req):
+        up = self.uploads.get(r.match.group(1))
+        rng = self._range(r.headers.get("content-range", ""))
+        if up is None:
+            return 404, b""
+        if rng is None or r.headers.get("content-type") != "video/mp4":
+            return 400, b""
+        first, last, total = rng
+        idx = len(up["data"]) // up["chunk"]
+        want = up["size"] - first if idx == up["count"] - 1 else up["chunk"]
+        if first != len(up["data"]) or total != up["size"] or last - first + 1 != len(r.body) \
+                or len(r.body) != want:
+            return 416, b""
+        up["data"] += r.body
+        done = len(up["data"]) == total
+        return (201 if done else 206), b"", {"Content-Range": f"bytes 0-{len(up['data']) - 1}/{total}"}
+
+    def _tt_status(self, r: Req):
+        if not self._authorized(r):
+            return self._tt_err(401, "access_token_invalid", "invalid token")
+        up = self.uploads.get((r.json or {}).get("publish_id", ""))
+        if up is None:
+            return self._tt_err(400, "invalid_publish_id", "không có")
+        seq = up["status_seq"]
+        st = seq.pop(0) if len(seq) > 1 else seq[0]
+        data = {"status": st, "uploaded_bytes": len(up["data"])}
+        if st == "FAILED":
+            data["fail_reason"] = self.tiktok_fail_reason
+        if st == "PUBLISH_COMPLETE":
+            data["publicaly_available_post_id"] = list(self.tiktok_post_ids)
+        return 200, {"data": data, "error": {"code": "ok", "message": "", "log_id": "x"}}
+
+    # ---- Meta (Facebook / Instagram)
+    def _graph_authorized(self, r: Req) -> bool:
+        return self._authorized(r)
+
+    def _graph_err(self, msg: str = "Invalid OAuth access token", code: int = 190):
+        return 400, {"error": {"message": msg, "type": "OAuthException", "code": code}}
+
+    def _fields(self, r: Req) -> dict[str, str]:
+        return {**r.query, **r.form}
+
+    def _fb_reels(self, r: Req):
+        if not self._graph_authorized(r):
+            return self._graph_err()
+        f, page = self._fields(r), r.match.group(1)
+        if f.get("upload_phase") == "start":
+            vid = self._next_id("fbreel")
+            self.uploads[vid] = {"data": bytearray(), "page": page, "kind": "reel"}
+            return 200, {"video_id": vid,
+                         "upload_url": f"https://rupload.facebook.com/video-upload/v25.0/{vid}"}
+        if f.get("upload_phase") == "finish":
+            up = self.uploads.get(f.get("video_id", ""))
+            if up is None or not up.get("complete"):
+                return self._graph_err("fake: chưa tải xong", 100)
+            up["finish"] = f
+            return 200, {"success": True}
+        return self._graph_err("fake: upload_phase sai", 100)
+
+    def _rupload(self, r: Req):
+        kind, ver, vid = r.match.groups()
+        up = self.uploads.get(vid)
+        auth = r.headers.get("authorization", "")
+        if up is None:
+            return 400, {"debug_info": {"retriable": False, "type": "NotFound",
+                                        "message": "fake: không có phiên"}}
+        if not auth.startswith("OAuth ") or auth[6:] not in self.issued[r.platform]:
+            return 401, {"debug_info": {"retriable": False, "type": "AuthError",
+                                        "message": "fake: thiếu OAuth"}}
+        want_kind = "ig-api-upload" if r.platform == "instagram" else "video-upload"
+        if kind != want_kind or r.headers.get("offset") != "0" \
+                or r.headers.get("file_size") != str(len(r.body)):
+            return 400, {"debug_info": {"retriable": False, "type": "BadRequest",
+                                        "message": "fake: header sai"}}
+        up["data"] += r.body
+        up["complete"] = True
+        up["version"] = ver
+        return 200, {"success": True, "message": "Upload successful."}
+
+    def _fb_page_video(self, r: Req):
+        if not self._graph_authorized(r):
+            return self._graph_err()
+        page = r.match.group(1)
+        ctype = r.headers.get("content-type", "")
+        if ctype.startswith("multipart/form-data"):
+            msg = email.parser.BytesParser(policy=email.policy.HTTP).parsebytes(
+                f"Content-Type: {ctype}\r\n\r\n".encode() + r.body)
+            f, chunk = {}, None
+            for part in msg.iter_parts():
+                name = part.get_param("name", header="content-disposition")
+                if name == "video_file_chunk":
+                    chunk = part.get_payload(decode=True)
+                else:
+                    f[name] = part.get_payload(decode=True).decode("utf-8")
+        else:
+            f, chunk = self._fields(r), None
+        phase = f.get("upload_phase")
+        if phase == "start":
+            size = int(f.get("file_size") or 0)
+            if size <= 0:
+                return self._graph_err("fake: thiếu file_size", 100)
+            vid, sid = self._next_id("fbvid"), self._next_id("sess")
+            self.uploads[sid] = {"data": bytearray(), "size": size, "page": page, "video_id": vid}
+            return 200, {"video_id": vid, "upload_session_id": sid, "start_offset": "0",
+                         "end_offset": str(min(size, self.fb_transfer_chunk))}
+        up = self.uploads.get(f.get("upload_session_id", ""))
+        if up is None:
+            return self._graph_err("fake: phiên không có", 100)
+        if phase == "transfer":
+            start = int(f.get("start_offset", "-1"))
+            end = min(up["size"], start + self.fb_transfer_chunk)
+            if chunk is None or start != len(up["data"]) or len(chunk) != end - start:
+                return self._graph_err("fake: khúc sai", 100)
+            up["data"] += chunk
+            nxt = len(up["data"])
+            return 200, {"start_offset": str(nxt),
+                         "end_offset": str(min(up["size"], nxt + self.fb_transfer_chunk))}
+        if phase == "finish":
+            if len(up["data"]) != up["size"]:
+                return self._graph_err("fake: chưa đủ", 100)
+            up["finish"] = f
+            return 200, {"success": True}
+        return self._graph_err("fake: upload_phase sai", 100)
+
+    def _ig_create(self, r: Req):
+        if not self._graph_authorized(r):
+            return self._graph_err()
+        f = self._fields(r)
+        if f.get("media_type") != "REELS" or f.get("upload_type") != "resumable":
+            return self._graph_err("fake: tham số sai", 100)
+        cid = self._next_id("igc")
+        self.uploads[cid] = {"data": bytearray(), "ig": r.match.group(1), "create": f,
+                             "status_seq": list(self.ig_status_seq)}
+        return 200, {"id": cid,
+                     "uri": f"https://rupload.facebook.com/ig-api-upload/v25.0/{cid}"}
+
+    def _ig_get(self, r: Req):
+        if not self._graph_authorized(r):
+            return self._graph_err()
+        oid = r.match.group(1)
+        up = self.uploads.get(oid)
+        if up is not None and "status_seq" in up:
+            seq = up["status_seq"]
+            st = seq.pop(0) if len(seq) > 1 else seq[0]
+            if not up.get("complete") and st != "ERROR":
+                st = "IN_PROGRESS"
+            return 200, {"id": oid, "status_code": st, "status": self.ig_status_text or st}
+        for c in self.uploads.values():
+            if c.get("media_id") == oid:
+                return 200, {"id": oid, "permalink": f"https://www.instagram.com/reel/{oid}/"}
+        return self._graph_err("fake: không có đối tượng", 100)
+
+    def _ig_publish(self, r: Req):
+        if not self._graph_authorized(r):
+            return self._graph_err()
+        up = self.uploads.get(self._fields(r).get("creation_id", ""))
+        if up is None or not up.get("complete"):
+            return self._graph_err("fake: container chưa sẵn sàng", 9007)
+        up["media_id"] = self._next_id("igm")
+        return 200, {"id": up["media_id"]}

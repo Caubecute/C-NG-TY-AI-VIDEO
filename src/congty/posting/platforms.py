@@ -34,6 +34,9 @@ PLATFORMS: dict[str, dict] = {
         "token_url": f"{GRAPH}/oauth/access_token",
         "api_base": GRAPH,
         "upload_base": f"https://graph-video.facebook.com/{GRAPH_VERSION}",
+        # tải tệp Reels (Facebook) / Reels resumable (Instagram): <rupload_base>/video-upload/<ver>/<id>
+        # và <rupload_base>/ig-api-upload/<ver>/<id>
+        "rupload_base": "https://rupload.facebook.com",
         "scopes": ["pages_show_list", "pages_read_engagement", "pages_manage_posts",
                    "publish_video"],
         "scope_sep": ",",
@@ -47,15 +50,15 @@ PLATFORMS["instagram"] = copy.deepcopy(PLATFORMS["facebook"])
 PLATFORMS["instagram"]["scopes"] += ["instagram_basic", "instagram_content_publish"]
 
 _PRISTINE = copy.deepcopy(PLATFORMS)
-_URL_KEYS = ("auth_url", "token_url", "api_base", "upload_base")
+_URL_KEYS = ("auth_url", "token_url", "api_base", "upload_base", "rupload_base")
 
 
 def override_base_urls(mapping: dict[str, dict[str, str] | str] | None) -> None:
     """Ghi đè URL (cho test). `{platform: {key: url}}` hoặc `{platform: base}` đặt mọi URL
     của nền tảng đó về một địa chỉ gốc. `None`/`{}` khôi phục mặc định."""
     for name, orig in _PRISTINE.items():
-        PLATFORMS[name].update({k: orig[k] for k in _URL_KEYS})
+        PLATFORMS[name].update({k: orig[k] for k in _URL_KEYS if k in orig})
     for name, val in (mapping or {}).items():
         if isinstance(val, str):
-            val = {k: val for k in _URL_KEYS}
+            val = {k: val for k in _URL_KEYS if k in _PRISTINE[name]}
         PLATFORMS[name].update(val)

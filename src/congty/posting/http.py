@@ -114,11 +114,12 @@ def request_json(method: str, url: str, *, headers: dict | None = None,
     return out if isinstance(out, dict) else {"data": out}
 
 
-def put_bytes(url: str, data: bytes, headers: dict, *, method: str = "PUT",
+def put_bytes(url: str, data, headers: dict, *, method: str = "PUT",
               timeout: float = 300) -> tuple[int, dict, bytes]:
     """Gửi một khúc dữ liệu. Trả (mã HTTP, header viết thường, thân) cho MỌI mã HTTP
     (kể cả 308 của YouTube resumable và 4xx/5xx — người gọi tự phân loại);
-    chỉ lỗi mạng mới ném `PlatformError` tạm thời."""
+    chỉ lỗi mạng mới ném `PlatformError` tạm thời. `data` là bytes hoặc vật có `.read()`
+    (gửi dạng luồng; khi đó người gọi phải đặt Content-Length và Content-Type)."""
     h = {"User-Agent": USER_AGENT, **headers}
     req = urllib.request.Request(url, data=data, method=method.upper(), headers=h)
     try:
