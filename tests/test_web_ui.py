@@ -56,7 +56,9 @@ def ui(env, browser):
     wake = threading.Event()
     secrets_path = env.tmp / "sec" / "secrets.json"
     env.secrets = SecretsStore(secrets_path)
-    server = make_server(env.company, env.workers, env.store.db_path, wake, port=0,
+    # ảnh chụp cho HUONG_DAN: cổng mặc định 8765 để địa chỉ chuyển hướng giống máy chủ dự án
+    port = 8765 if os.environ.get("CONGTY_SCREENSHOT") == "1" else 0
+    server = make_server(env.company, env.workers, env.store.db_path, wake, port=port,
                          clock=env.clock, secrets_path=secrets_path)
     start_in_thread(server)
     env.server = server
@@ -551,9 +553,9 @@ def test_accounts_page(ui):
     ui.secrets.set("app:youtube", {"client_id": YT_ID, "client_secret": YT_SECRET})
     ui.secrets.set("app:meta", {"client_id": META_ID, "client_secret": META_SECRET})
     yt = acc.upsert_account(ui.store, "youtube", "UC1", "Kênh Truyện Ma <b>đêm</b>")
-    fb = acc.upsert_account(ui.store, "facebook", "P1", "Trang Ma")
+    fb = acc.upsert_account(ui.store, "facebook", "P1", "Trang Truyện Ma")
     acc.set_status(ui.store, fb.id, "can_dang_nhap_lai")
-    acc.upsert_account(ui.store, "instagram", "IG1", "ig_truyenma",
+    acc.upsert_account(ui.store, "instagram", "IG1", "@truyenma",
                        token_expires_at=time.time() + 3.5 * 86400)
     page.goto(ui.url + "#tai-khoan")
     pg = page.locator("#trang-tai-khoan")
@@ -582,10 +584,10 @@ def test_accounts_page(ui):
         assert box.input_value() == ""
     assert yt_card.locator("b").count() == 0
     # trạng thái tài khoản
-    fb_row = meta_card.locator(".tk-dong", has_text="Trang Ma")
+    fb_row = meta_card.locator(".tk-dong", has_text="Trang Truyện Ma")
     sync_api.expect(fb_row.locator(".tk-tt")).to_have_text("Cần đăng nhập lại")
     sync_api.expect(fb_row.get_by_role("button", name="Đăng nhập lại")).to_have_count(1)
-    ig_row = meta_card.locator(".tk-dong", has_text="ig_truyenma")
+    ig_row = meta_card.locator(".tk-dong", has_text="@truyenma")
     sync_api.expect(ig_row.locator(".tk-tt")).to_contain_text("Còn 3 ngày")
     # Kiểm duyệt chỉ có ở YouTube/TikTok, kèm ghi chú riêng tư
     assert meta_card.locator("input.kiem-duyet").count() == 0
@@ -631,6 +633,10 @@ def test_accounts_page(ui):
     assert tt_card.locator("input.o-bi-mat").input_value() == ""
     assert tt_card.locator("input.o-ma").input_value() == ""
     assert "TT-SECRET-XYZ-9" not in page.content()
+    # ảnh chụp: tên kênh thật (tên có thẻ HTML ở trên chỉ để kiểm tra textContent)
+    acc.upsert_account(ui.store, "youtube", "UC1", "Kênh Truyện Ma Đêm Khuya")
+    page.reload()
+    sync_api.expect(yt_card).to_contain_text("Kênh Truyện Ma Đêm Khuya", timeout=5000)
     _shot(page, "tai-khoan")
 
     # Gỡ: bấm hai lần, không hộp thoại
@@ -656,7 +662,7 @@ def test_posts_page_filters_and_actions(ui):
     dialogs = []
     page.on("dialog", lambda d: (dialogs.append(d.message), d.dismiss()))
     pid = _done_project(ui, "Ngôi nhà số 13")
-    yt = acc.upsert_account(ui.store, "youtube", "UC1", "Kênh Truyện Ma")
+    yt = acc.upsert_account(ui.store, "youtube", "UC1", "Kênh Truyện Ma Đêm Khuya")
     tt = acc.upsert_account(ui.store, "tiktok", "T1", "@truyenma")
     bad = _post(ui, pid, tt, "video/phan_01.mp4", "loi",
                 error="Video quá dài <b>x</b> — TikTok từ chối")
