@@ -122,6 +122,17 @@ class Engine:
             save_context(Path(p.folder), ctx)
         self._log(pid, "approval", f"Chủ dự án hủy dự án #{pid}")
 
+    def pending_step(self, pid: int) -> tuple[str, str] | None:
+        """(bước, loại) đang chờ chủ dự án duyệt; loại là gate, review hoặc escalation."""
+        p = self.store.get_project(pid)
+        if p.status != "awaiting_approval" or not p.folder:
+            return None
+        try:
+            step, kind = self._pending(pid, load_context(Path(p.folder)))
+        except ValueError:
+            return None
+        return step.id, kind
+
     def retry(self, pid: int) -> None:
         """Cho dự án đang lỗi chạy lại (từ bước chưa xong). Người gọi tự `advance` sau đó."""
         p = self.store.get_project(pid)

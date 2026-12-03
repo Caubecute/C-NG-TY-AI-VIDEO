@@ -223,3 +223,48 @@ def test_cli_thu_lai_with_lock_held_only_marks_running(cenv, capsys):
         store.close()
     finally:
         lk.release()
+
+
+def test_trang_thai_shows_which_step_waits(cenv, capsys):
+    run(cenv, "giao", "truyện ma", "--che-do", "step")
+    capsys.readouterr()
+    run(cenv, "trang-thai")
+    assert "chờ chọn ý tưởng (dùng --chon)" in capsys.readouterr().out
+    run(cenv, "duyet", "1", "--chon", "2")
+    capsys.readouterr()
+    run(cenv, "trang-thai")
+    assert "chờ duyệt truyện" in capsys.readouterr().out
+    run(cenv, "giao", "truyện ma 2", "--che-do", "final")
+    capsys.readouterr()
+    run(cenv, "trang-thai")
+    assert "chờ duyệt video" in capsys.readouterr().out
+
+
+def test_duyet_chon_with_gop_y_rejected(cenv, capsys):
+    run(cenv, "giao", "truyện ma", "--che-do", "step")
+    capsys.readouterr()
+    assert run(cenv, "duyet", "1", "--chon", "2", "--gop-y", "thêm biển") == 1
+    assert "--chon" in capsys.readouterr().out
+
+
+def test_main_reconfigures_stdout_and_stderr_utf8(cenv, monkeypatch):
+    import sys
+
+    class S:
+        def __init__(self):
+            self.enc = None
+
+        def reconfigure(self, encoding):
+            self.enc = encoding
+
+        def write(self, s):
+            return len(s)
+
+        def flush(self):
+            pass
+
+    out, err = S(), S()
+    monkeypatch.setattr(sys, "stdout", out)
+    monkeypatch.setattr(sys, "stderr", err)
+    run(cenv, "trang-thai")
+    assert out.enc == "utf-8" and err.enc == "utf-8"

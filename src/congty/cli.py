@@ -21,6 +21,21 @@ STATUS_VI = {"running": "đang chạy", "awaiting_approval": "chờ duyệt",
              "dropped": "đã bỏ"}
 
 
+WAIT_VI = {"y_tuong": "chờ chọn ý tưởng (dùng --chon)", "content": "chờ duyệt truyện",
+           "video": "chờ duyệt video"}
+
+
+def _waiting(engine: Engine, pid: int) -> str:
+    pend = engine.pending_step(pid)
+    if pend is None:
+        return "chờ duyệt"
+    step_id, kind = pend
+    label = WAIT_VI.get(step_id, f"chờ duyệt bước {step_id}")
+    if kind == "escalation":
+        label += f" - chưa đạt sau {engine.company.max_returns} lần, xem nhật ký"
+    return label
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="congty", description="Công ty AI làm video truyện tiếng Việt")
     p.add_argument("--company", required=True, help="thư mục công ty, ví dụ companies/video_ai")
@@ -71,7 +86,8 @@ def _print_status(engine: Engine, store: Store) -> None:
     if not projects:
         print("  (chưa có)")
     for p in projects:
-        print(f"  #{p.id} [{_vi(p.status)}] {p.title or p.request} - {p.folder or '-'}")
+        state = _waiting(engine, p.id) if p.status == "awaiting_approval" else _vi(p.status)
+        print(f"  #{p.id} [{state}] {p.title or p.request} - {p.folder or '-'}")
     print("Nhật ký gần đây:")
     for e in reversed(store.events(10)):
         print(f"  {datetime.fromtimestamp(e.ts):%d/%m %H:%M} [{e.kind}] {e.message}")
@@ -165,10 +181,11 @@ def _dispatch(args, engine: Engine, store: Store, locked: bool) -> int:
 
 
 def main(argv: list[str] | None = None, runner=None, clock=None) -> int:
-    try:
-        sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[union-attr]
-    except (AttributeError, ValueError):
-        pass
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8")  # type: ignore[union-attr]
+        except (AttributeError, ValueError):
+            pass
     args = build_parser().parse_args(argv)
     try:
         return _run(args, runner, clock)
