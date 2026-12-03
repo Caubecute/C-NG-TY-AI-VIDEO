@@ -3,7 +3,10 @@ from __future__ import annotations
 
 import argparse
 import os
+import errno
 import sys
+import threading
+import webbrowser
 from datetime import datetime
 from pathlib import Path
 
@@ -15,6 +18,7 @@ from .runner import run_worker
 from .scheduler import clear_busy, serve
 from .snapshot import STATUS_VI, WAIT_VI, snapshot
 from .store import Store
+from .web.server import make_server, start_in_thread
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="congty", description="Công ty AI làm video truyện tiếng Việt")
@@ -36,7 +40,11 @@ def build_parser() -> argparse.ArgumentParser:
     t = sub.add_parser("thu-lai", help="chạy lại dự án bị lỗi (sau khi đã sửa nguyên nhân)")
     t.add_argument("pid", type=int)
     sub.add_parser("chay", help="chạy tiếp các dự án dang dở (một lần)")
-    sub.add_parser("phuc-vu", help="chạy liên tục theo lịch trong company.yaml")
+    for name, hlp in (("phuc-vu", "chạy liên tục theo lịch trong company.yaml (kèm bảng điều khiển)"),
+                      ("bang-dieu-khien", "như phuc-vu và tự mở bảng điều khiển trên trình duyệt")):
+        sp = sub.add_parser(name, help=hlp)
+        sp.add_argument("--cong", type=int, default=8765, help="cổng của bảng điều khiển (mặc định 8765)")
+        sp.add_argument("--khong-web", action="store_true", help="không bật bảng điều khiển")
     m = sub.add_parser("mo", help="mở thư mục dự án")
     m.add_argument("pid", type=int)
     return p
@@ -67,16 +75,42 @@ def _print_status(engine: Engine, store: Store) -> None:
 LOCK_BUSY = "phuc-vu đang chạy, sẽ tự làm tiếp."
 LOCK_SERVE_BUSY = ("Đã có một tiến trình congty khác đang chạy (phuc-vu hoặc một lệnh khác). "
                    "Đợi nó xong rồi chạy lại.")
-ADVANCING = ("giao", "duyet", "chay", "thu-lai", "phuc-vu")
-PREFLIGHT = ("giao", "thu-lai", "phuc-vu")
+SERVING = ("phuc-vu", "bang-dieu-khien")
+ADVANCING = ("giao", "duyet", "chay", "thu-lai", *SERVING)
+PREFLIGHT = ("giao", "thu-lai", *SERVING)
 
 
-def _run(args, runner, clock) -> int:
+def _port_busy(exc: OSError) -> bool:
+    return exc.errno == errno.EADDRINUSE or getattr(exc, "winerror", None) == 10048
+
+
+
+def _run(args, runner, clock, serve_stop=None) -> int:
     company = load_company(Path(args.company), Path(args.workers) if args.workers else None)
     workers_path = Path(args.workers) if args.workers else company.dir.parent.parent / "workers.yaml"
     workers = load_workers(workers_path)
     load_builtin_plugins()
     db = Path(args.db) if args.db else company.dir / "congty.db"
+    server = None
+    wake = threading.Event()
+    if args.cmd in SERVING and not args.khong_web:
+        # Kiểm tra cổng trước mọi việc khác (khóa, kiểm tra môi trường).
+        try:
+            server = make_server(company, workers, db, wake, port=args.cong,
+                                 clock=clock or datetime.now)
+        except OSError as exc:
+            if not _port_busy(exc):
+                raise
+            print(f"Cổng {args.cong} đang bận — dùng --cong khác")
+            return 2
+    try:
+        return _run_locked(args, runner, clock, serve_stop, company, workers, db, server, wake)
+    finally:
+        if server is not None:
+            server.server_close()
+
+
+def _run_locked(args, runner, clock, serve_stop, company, workers, db, server, wake) -> int:
     if args.cmd in PREFLIGHT:
         problems = check_environment(company)
         if problems:
@@ -88,7 +122,7 @@ def _run(args, runner, clock) -> int:
     try:
         # Chỉ một tiến trình được chạy tiếp dự án; ai không giữ khóa thì chỉ ghi nhận.
         locked = args.cmd in ADVANCING and lock.try_acquire()
-        if args.cmd == "phuc-vu" and not locked:
+        if args.cmd in SERVING and not locked:
             print(LOCK_SERVE_BUSY)
             return 1
         with Store(db) as store:
@@ -96,12 +130,13 @@ def _run(args, runner, clock) -> int:
             if clock is not None:
                 kwargs["clock"] = clock
             engine = Engine(company, workers, store, **kwargs)
-            return _dispatch(args, engine, store, locked)
+            return _dispatch(args, engine, store, locked, server, wake, serve_stop)
     finally:
         lock.release()
 
 
-def _dispatch(args, engine: Engine, store: Store, locked: bool) -> int:
+def _dispatch(args, engine: Engine, store: Store, locked: bool,
+              server=None, wake=None, serve_stop=None) -> int:
     cmd = args.cmd
     if locked and cmd in ("giao", "duyet", "chay", "thu-lai"):
         clear_busy(engine, store)  # chỉ người giữ khóa mới xóa cờ "đang làm" còn sót
@@ -137,9 +172,25 @@ def _dispatch(args, engine: Engine, store: Store, locked: bool) -> int:
             return 0
         engine.resume_all()
         print("Đã chạy tiếp các dự án dang dở.")
-    elif cmd == "phuc-vu":
+    elif cmd in SERVING:
+        stop = serve_stop if serve_stop is not None else threading.Event()
+        if server is not None:
+            start_in_thread(server)
+            url = f"http://127.0.0.1:{server.server_address[1]}"
+            print(f"Bảng điều khiển: {url}")
+            if cmd == "bang-dieu-khien":
+                webbrowser.open(url)
         print("Đang phục vụ theo lịch. Nhấn Ctrl+C để dừng.")
-        serve(engine, store)
+        if serve_stop is not None and wake is not None:
+            # hook thử nghiệm: dừng từ luồng khác phải đánh thức vòng chờ ngay
+            threading.Thread(target=lambda: (stop.wait(), wake.set()), daemon=True).start()
+        try:
+            serve(engine, store, wake=wake, stop=stop)
+        finally:
+            stop.set()
+            wake.set()  # để vòng chờ của serve thoát ngay
+            if server is not None:
+                server.shutdown()
     elif cmd == "mo":
         folder = store.get_project(args.pid).folder
         if not folder:
@@ -151,7 +202,7 @@ def _dispatch(args, engine: Engine, store: Store, locked: bool) -> int:
     return 0
 
 
-def main(argv: list[str] | None = None, runner=None, clock=None) -> int:
+def main(argv: list[str] | None = None, runner=None, clock=None, _serve_stop=None) -> int:
     for stream in (sys.stdout, sys.stderr):
         try:
             stream.reconfigure(encoding="utf-8")  # type: ignore[union-attr]
@@ -159,7 +210,7 @@ def main(argv: list[str] | None = None, runner=None, clock=None) -> int:
             pass
     args = build_parser().parse_args(argv)
     try:
-        return _run(args, runner, clock)
+        return _run(args, runner, clock, _serve_stop)
     except ConfigError as exc:
         print(exc.message_vi)
         return 2

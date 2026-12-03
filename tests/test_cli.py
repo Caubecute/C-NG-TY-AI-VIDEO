@@ -151,11 +151,11 @@ def test_cli_phuc_vu_holds_lock_while_serving(cenv, monkeypatch, capsys):
     from congty.lock import EngineLock
     seen = []
 
-    def fake_serve(engine, store):
+    def fake_serve(engine, store, **_kw):
         seen.append(EngineLock(cenv / "congty.lock").try_acquire())
 
     monkeypatch.setattr(cli, "serve", fake_serve)
-    assert run(cenv, "phuc-vu") == 0
+    assert run(cenv, "phuc-vu", "--khong-web") == 0
     assert seen == [False]
     lk = EngineLock(cenv / "congty.lock")
     assert lk.try_acquire()  # đã nhả khi dừng
@@ -163,8 +163,8 @@ def test_cli_phuc_vu_holds_lock_while_serving(cenv, monkeypatch, capsys):
 
 
 def test_cli_phuc_vu_refuses_when_lock_held(cenv, held_lock, monkeypatch, capsys):
-    monkeypatch.setattr(cli, "serve", lambda e, s: pytest.fail("không được phục vụ"))
-    assert run(cenv, "phuc-vu") == 1
+    monkeypatch.setattr(cli, "serve", lambda e, s, **k: pytest.fail("không được phục vụ"))
+    assert run(cenv, "phuc-vu", "--khong-web") == 1
     assert capsys.readouterr().out.strip()
 
 
@@ -268,3 +268,90 @@ def test_main_reconfigures_stdout_and_stderr_utf8(cenv, monkeypatch):
     monkeypatch.setattr(sys, "stderr", err)
     run(cenv, "trang-thai")
     assert out.enc == "utf-8" and err.enc == "utf-8"
+
+
+# ---- bảng điều khiển trong phuc-vu ----
+import socket
+import threading
+import time
+import urllib.error
+import urllib.request
+
+
+def _free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def _start_serve(cdir, cmd, port, runner=None):
+    stop = threading.Event()
+    box = {}
+
+    def target():
+        box["code"] = cli.main(["--company", str(cdir), cmd, "--cong", str(port)],
+                               runner=runner or FakeRunner(), _serve_stop=stop)
+
+    t = threading.Thread(target=target, daemon=True)
+    t.start()
+    return t, stop, box
+
+
+def _get(url, tries=100):
+    for _ in range(tries):
+        try:
+            return urllib.request.urlopen(url, timeout=5)
+        except (urllib.error.URLError, ConnectionError):
+            time.sleep(0.1)
+    raise AssertionError("máy chủ web không lên")
+
+
+def test_cli_phuc_vu_starts_web_once(cenv, capsys):
+    port = _free_port()
+    t, stop, box = _start_serve(cenv, "phuc-vu", port)
+    try:
+        r = _get(f"http://127.0.0.1:{port}/api/trang-thai")
+        assert r.status == 200
+    finally:
+        stop.set()
+        t.join(10)
+    assert not t.is_alive() and box["code"] == 0
+    assert f"Bảng điều khiển: http://127.0.0.1:{port}" in capsys.readouterr().out
+    with pytest.raises(OSError):  # máy chủ đã tắt hẳn
+        urllib.request.urlopen(f"http://127.0.0.1:{port}/api/trang-thai", timeout=2)
+
+
+def test_port_in_use_exit_2(cenv, capsys):
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        s.listen()
+        port = s.getsockname()[1]
+        code = cli.main(["--company", str(cenv), "phuc-vu", "--cong", str(port)], runner=FakeRunner())
+    out = capsys.readouterr().out
+    assert code == 2
+    assert f"Cổng {port} đang bận — dùng --cong khác" in out
+    assert not (cenv / "congty.lock").exists()  # chưa đụng tới khóa
+
+
+def test_khong_web_has_no_server(cenv):
+    stop = threading.Event()
+    stop.set()
+    port = _free_port()
+    code = cli.main(["--company", str(cenv), "phuc-vu", "--khong-web", "--cong", str(port)],
+                    runner=FakeRunner(), _serve_stop=stop)
+    assert code == 0
+    with pytest.raises(OSError):
+        urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=1)
+
+
+def test_bang_dieu_khien_opens_browser(cenv, monkeypatch):
+    opened = []
+    monkeypatch.setattr("webbrowser.open", lambda url: opened.append(url) or True)
+    port = _free_port()
+    t, stop, box = _start_serve(cenv, "bang-dieu-khien", port)
+    try:
+        _get(f"http://127.0.0.1:{port}/api/trang-thai")
+    finally:
+        stop.set()
+        t.join(10)
+    assert opened == [f"http://127.0.0.1:{port}"]

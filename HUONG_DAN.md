@@ -132,7 +132,35 @@ schedule:
 
 **Nhớ** đặt `schedule.enabled: true` trong `companies/video_ai/company.yaml` (mục 6). Nếu để `false`, `phuc-vu` chỉ chạy tiếp các dự án dang dở chứ không bao giờ tự bắt đầu việc theo lịch.
 
-## 8. Lưu ý
+## 8. Bảng điều khiển
+
+Bảng điều khiển là một trang web chạy ngay trên máy bạn, để xem và điều khiển công ty bằng chuột thay vì gõ lệnh.
+
+![Bảng điều khiển](docs/screenshots/dashboard.png)
+
+**Cách mở**
+
+- Chạy `congty --company companies/video_ai bang-dieu-khien`: chương trình tự mở trang trên trình duyệt.
+- Hoặc nếu `phuc-vu` đang chạy sẵn: mở trình duyệt và vào địa chỉ http://127.0.0.1:8765 . (`phuc-vu` cũng in địa chỉ này khi khởi động.)
+- Nếu báo "Cổng 8765 đang bận", thêm `--cong 8766` (hoặc số khác) vào lệnh. Không muốn bật trang thì thêm `--khong-web`.
+
+**Các khu vực trên trang**
+
+- **Thanh trên cùng**: tên công ty; số thợ đang làm, rảnh tay, hết hạn mức; ô chọn chế độ mặc định cho việc mới; công tắc bật/tắt lịch tự chạy; nút **+ Giao việc mới**.
+- **Sơ đồ nhóm**: trưởng nhóm ở bên trái, các thợ AI ở bên phải. Xanh lá là đang làm, cam là rảnh tay, đỏ là hết hạn mức (kèm giờ mở lại). Thanh "5 giờ" và "Tuần" chỉ là số **ước tính**. Khi có việc, đường nối sáng lên.
+- **Chờ duyệt**: chỉ hiện khi có dự án đang chờ bạn. Tại đây bạn chọn ý tưởng, đọc truyện hoặc xem video, rồi bấm **Duyệt**, góp ý để làm lại, hoặc bỏ dự án.
+- **Dự án**: danh sách dự án, mới nhất ở trên. Bấm vào một dự án để xem chi tiết, xem video và tải các file.
+- **Nhật ký**: những việc vừa xảy ra, mới nhất ở trên.
+
+**Duyệt ngay trên trang**: khi dự án nằm ở mục "Chờ duyệt", bấm **Duyệt** (hoặc chọn ý tưởng rồi duyệt). Bấm nhầm hai lần cũng không sao, trang sẽ báo dự án không còn chờ duyệt. Việc làm tiếp do `phuc-vu` đảm nhiệm, nên có thể mất vài giây mới thấy dự án chạy.
+
+**Cần biết**
+
+- Trang chỉ hoạt động **khi `phuc-vu` hoặc `bang-dieu-khien` đang chạy**. Nếu chương trình dừng, trang hiện dải đỏ "Mất kết nối với phuc-vu" và tự thử lại.
+- Trang chỉ mở được **trên chính máy này**, máy khác trong mạng không vào được.
+- Nếu đã cài tự khởi động bằng Task Scheduler (mục 7), thì mỗi lần đăng nhập Windows bạn cũng có sẵn bảng điều khiển ở http://127.0.0.1:8765 .
+
+## 9. Lưu ý
 
 - Các thanh hạn mức (5 giờ, tuần) trong `trang-thai` chỉ là **ước tính** dựa trên số lần chương trình đã gọi mỗi thợ, không phải số liệu thật từ hãng. Chỉnh `runs_per_5h`, `runs_per_week` trong `workers.yaml` cho sát gói của bạn. Khi một thợ báo hết hạn mức, chương trình tự chuyển sang thợ khác hoặc chờ.
 - **Nội dung**: chỉ làm truyện gốc hoặc phóng tác truyện dân gian không còn bản quyền. Không yêu cầu chép truyện của người khác. Trưởng nhóm sẽ trả về những bản có dấu hiệu chép.
