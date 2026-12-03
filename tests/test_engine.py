@@ -595,3 +595,26 @@ def test_plugin_prompt_notes_injected_into_department_prompt(env):
     dd = env.runner.dept_prompts("dao_dien")[0]
     assert "Các loại clip có sẵn (chọn đúng một tên cho mood): toi, hang" in dd
     assert "Các loại clip có sẵn" not in env.runner.dept_prompts("content")[0]
+
+
+def test_busy_label_set_during_call(env):
+    seen: list[tuple[str, str | None, float | None]] = []
+    inner = env.runner
+
+    def spy(worker, prompt, workdir):
+        ws = env.store.worker_state(worker.id)
+        seen.append((inner._dept_of(prompt), ws.busy_label, ws.busy_since))
+        return inner(worker, prompt, workdir)
+
+    env.engine.runner = spy
+    pid = env.engine.start("Truyện ma làng quê", "auto")
+    env.engine.advance(pid)
+    dept_labels = [lb for d, lb, _ in seen if not d.startswith("leader:")]
+    assert dept_labels[0] == "Phòng Ý tưởng: Truyện ma làng quê"
+    assert all(lb and since is not None for _, lb, since in seen)
+    leader_labels = [lb for d, lb, _ in seen if d.startswith("leader:")]
+    assert leader_labels[0] == "Duyệt Phòng Ý tưởng: Truyện ma làng quê"
+    assert any(lb.startswith("Duyệt Phòng Tạo nội dung: Ngôi nhà số 13") for lb in leader_labels)
+    for w in env.workers:
+        ws = env.store.worker_state(w)
+        assert ws.busy_label is None and ws.busy_since is None

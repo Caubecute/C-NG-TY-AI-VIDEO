@@ -262,7 +262,7 @@ class Engine:
             wid = cand[0]
             tried.add(wid)
             worker = self.workers[wid]
-            r = self._call(p.id, worker, prompt, folder)
+            r = self._call(p.id, worker, prompt, folder, dept.name)
             if r.ok and r.output.strip():
                 return r.output, wid
             if r.limit_until is not None:
@@ -281,8 +281,8 @@ class Engine:
         prompt = build_review_prompt(self.company, dept, p.request, output,
                                      len(history) + 1, history)
         try:
-            res = review(lambda w, pr, wd: self._call(p.id, w, pr, wd), leader, prompt,
-                         Path(p.folder))
+            res = review(lambda w, pr, wd: self._call(p.id, w, pr, wd, "Duyệt " + dept.name),
+                         leader, prompt, Path(p.folder))
         except LeaderError as e:
             self._fail(p.id, f"Trưởng nhóm không trả về JSON hợp lệ. Nội dung nhận được:\n{e.raw}")
         if isinstance(res, RunResult):
@@ -432,11 +432,15 @@ class Engine:
         return is_available(worker, ws, self.clock().timestamp(),
                             self.company.reserve_percent, p.scheduled)
 
-    def _call(self, pid: int, worker: Worker, prompt: str, workdir: Path) -> RunResult:
+    def _call(self, pid: int, worker: Worker, prompt: str, workdir: Path,
+              activity: str = "") -> RunResult:
         now_ts = self.clock().timestamp()
+        proj = self.store.get_project(pid)
+        label = f"{activity}: {proj.title or proj.request}" if activity else (proj.title or proj.request)
         ws = self.store.worker_state(worker.id)
         ws.runs = [t for t in ws.runs if t > now_ts - WINDOW_WEEK] + [now_ts]
         ws.busy_project = pid
+        ws.busy_label, ws.busy_since = label, now_ts
         self.store.save_worker_state(ws)
         try:
             result = self.runner(worker, prompt, workdir)
@@ -445,6 +449,7 @@ class Engine:
         finally:
             ws = self.store.worker_state(worker.id)
             ws.busy_project = None
+            ws.busy_label = ws.busy_since = None
             self.store.save_worker_state(ws)
         if result.limit_until is not None:
             ws.blocked_until = result.limit_until.timestamp()

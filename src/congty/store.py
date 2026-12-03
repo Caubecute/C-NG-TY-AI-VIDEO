@@ -39,6 +39,8 @@ class WorkerState:
     runs: list[float] = field(default_factory=list)
     blocked_until: float | None = None
     busy_project: int | None = None
+    busy_label: str | None = None
+    busy_since: float | None = None
 
 
 _SCHEMA = """
@@ -57,7 +59,8 @@ CREATE TABLE IF NOT EXISTS events (
   ts REAL NOT NULL, kind TEXT NOT NULL, message TEXT NOT NULL, pid INTEGER, worker_id TEXT);
 CREATE TABLE IF NOT EXISTS workers (
   worker_id TEXT PRIMARY KEY, runs TEXT NOT NULL DEFAULT '[]',
-  blocked_until REAL, busy_project INTEGER);
+  blocked_until REAL, busy_project INTEGER, busy_label TEXT, busy_since REAL);
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
 
 _PROJECT_COLS = [f.name for f in fields(Project)]
@@ -72,6 +75,10 @@ class Store:
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.row_factory = sqlite3.Row
         self._conn.executescript(_SCHEMA)
+        cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(workers)")}
+        for col, typ in (("busy_label", "TEXT"), ("busy_since", "REAL")):
+            if col not in cols:
+                self._conn.execute(f"ALTER TABLE workers ADD COLUMN {col} {typ}")
         self._conn.commit()
 
     def close(self) -> None:
@@ -162,13 +169,31 @@ class Store:
         row = self._conn.execute("SELECT * FROM workers WHERE worker_id=?", (worker_id,)).fetchone()
         if row is None:
             return WorkerState(worker_id, [], None, None)
-        return WorkerState(worker_id, json.loads(row["runs"]), row["blocked_until"], row["busy_project"])
+        return WorkerState(worker_id, json.loads(row["runs"]), row["blocked_until"], row["busy_project"],
+                           row["busy_label"], row["busy_since"])
 
     def save_worker_state(self, ws: WorkerState) -> None:
         with self._conn:
             self._conn.execute(
-                "INSERT INTO workers (worker_id, runs, blocked_until, busy_project) VALUES (?,?,?,?)"
+                "INSERT INTO workers (worker_id, runs, blocked_until, busy_project, busy_label, busy_since)"
+                " VALUES (?,?,?,?,?,?)"
                 " ON CONFLICT(worker_id) DO UPDATE SET runs=excluded.runs,"
-                " blocked_until=excluded.blocked_until, busy_project=excluded.busy_project",
-                (ws.worker_id, json.dumps(ws.runs), ws.blocked_until, ws.busy_project),
+                " blocked_until=excluded.blocked_until, busy_project=excluded.busy_project,"
+                " busy_label=excluded.busy_label, busy_since=excluded.busy_since",
+                (ws.worker_id, json.dumps(ws.runs), ws.blocked_until, ws.busy_project,
+                 ws.busy_label, ws.busy_since),
             )
+
+    # settings
+    def get_setting(self, key: str, default: str | None = None) -> str | None:
+        row = self._conn.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+        return row["value"] if row else default
+
+    def set_setting(self, key: str, value: str | None) -> None:
+        with self._conn:
+            if value is None:
+                self._conn.execute("DELETE FROM settings WHERE key=?", (key,))
+            else:
+                self._conn.execute(
+                    "INSERT INTO settings (key, value) VALUES (?,?)"
+                    " ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, value))
