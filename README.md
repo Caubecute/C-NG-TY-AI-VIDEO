@@ -4,5 +4,6 @@ Chương trình dòng lệnh điều phối các AI (Claude, ChatGPT, Gemini) vi
 
 - Cài đặt và cách dùng (tiếng Việt, cho Windows): [HUONG_DAN.md](HUONG_DAN.md)
 - Bảng điều khiển trên trình duyệt (cục bộ, tiếng Việt): chạy `congty --company companies/video_ai bang-dieu-khien`, xem [HUONG_DAN.md](HUONG_DAN.md#8-bảng-điều-khiển)
+- Nhạc nền và đăng bài tự động (YouTube, TikTok, Facebook, Instagram), cách tạo ứng dụng nhà phát triển: xem [HUONG_DAN.md](HUONG_DAN.md#9-nhạc-nền) (mục 9 đến 12)
 - Thiết kế: [docs/superpowers/specs/2026-12-03-cong-ty-video-ai-design.md](docs/superpowers/specs/2026-12-03-cong-ty-video-ai-design.md)
 - Kế hoạch triển khai: [docs/superpowers/plans/2026-12-03-cong-ty-video-ai-dot-1.md](docs/superpowers/plans/2026-12-03-cong-ty-video-ai-dot-1.md)

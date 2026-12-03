@@ -170,7 +170,125 @@ Bấm nhầm hai lần cũng không sao, trang sẽ báo dự án không còn ch
 - Trang chỉ mở được **trên chính máy này**, máy khác trong mạng không vào được.
 - Nếu đã cài tự khởi động bằng Task Scheduler (mục 7), thì mỗi lần đăng nhập Windows bạn cũng có sẵn bảng điều khiển ở http://127.0.0.1:8765 .
 
-## 9. Lưu ý
+## 9. Nhạc nền
+
+Chương trình có thể trộn một bản nhạc nhẹ dưới giọng kể. Nhạc tự nhỏ đi khi có tiếng đọc, mở đầu nhỏ dần vào trong 2 giây, kết thúc nhỏ dần trong 3 giây, và tự lặp lại nếu bài ngắn hơn video.
+
+**Bỏ nhạc vào đâu**: thư mục `companies/video_ai/nhac/`. Nhận các file `.mp3`, `.m4a`, `.wav`, `.ogg`. Tùy chọn: chia vào các thư mục con theo không khí, ví dụ `rung-ron`, `buon`, `hoi-hop`. Giống như clip gameplay (mục 4), Phòng Đạo diễn nhận danh sách tên thư mục con và chọn một cái hợp với truyện; nếu Đạo diễn chọn `không` thì video đó **không có nhạc**; không có thư mục con hợp thì lấy bài bất kỳ. Chưa có file nhạc nào thì video làm bình thường, không nhạc. File nhạc hỏng cũng không làm hỏng dự án: video vẫn dựng xong, chỉ không có nhạc (nhật ký ghi một dòng).
+
+**Chỉ dùng nhạc miễn phí bản quyền (royalty-free)**. Nhạc có bản quyền (bài hát trên radio, nhạc phim, nhạc tải từ nơi không rõ nguồn) có thể khiến YouTube gỡ video, chặn video ở một số nước, hoặc chuyển tiền quảng cáo cho chủ bài nhạc; TikTok và Facebook cũng xử lý tương tự. Nơi lấy nhạc an toàn, ví dụ:
+
+- **YouTube Audio Library** (Thư viện âm thanh trong YouTube Studio): nhạc miễn phí, nhớ đọc điều kiện từng bài (một số bài cần ghi nguồn).
+- Các kho nhạc miễn phí bản quyền khác (Pixabay Music, Free Music Archive, bài đăng ký giấy phép Creative Commons...): luôn đọc giấy phép, chỉ dùng bài cho phép dùng thương mại và đăng lại trên video.
+
+Hãy giữ lại giấy phép hoặc đường dẫn của bài nhạc phòng khi bị khiếu nại.
+
+**Chỉnh trong bảng điều khiển**: mở trang **Cài đặt** (thanh trên cùng, cạnh Tổng quan, Đăng bài, Tài khoản). Các ô tự lưu khi đổi:
+
+- **Nhạc nền**: công tắc bật/tắt cho mọi video. Tắt thì không có nhạc.
+- **Âm lượng nhạc (dB)**: thanh trượt so với giọng kể, từ -40 (gần như không nghe) đến 0 (to bằng giọng). Mặc định -18. Nghe thấy nhạc át giọng thì kéo về phía -40.
+
+Cài đặt chỉ áp dụng cho video làm **từ lúc đổi trở đi**; video đã dựng xong không bị làm lại.
+
+## 10. Chuẩn bị đăng bài tự động (làm một lần cho mỗi nền tảng)
+
+Chương trình có thể tự đăng video lên YouTube, TikTok, Facebook (Trang) và Instagram. Để làm việc đó, **mỗi nền tảng cần một "ứng dụng" của chính bạn** (do bạn tạo trên trang nhà phát triển của nền tảng, miễn phí). Chương trình không dùng ứng dụng của ai khác, và mã bí mật của bạn chỉ nằm trên máy này (Windows mã hóa file `%APPDATA%\congty\secrets.json`), không nằm trong thư mục dự án và không bao giờ hiện lại trên trang.
+
+Mở trang **Tài khoản** của bảng điều khiển trước:
+
+![Trang Tài khoản](docs/screenshots/tai-khoan.png)
+
+Mỗi nền tảng có một khung. Trong khung có: ô **Client ID** và **Client Secret** (mục "1. Ứng dụng của bạn"), nút **Lưu**, và ô **Địa chỉ chuyển hướng (Redirect URI)** kèm nút **Chép**. Địa chỉ đó có dạng:
+
+- YouTube: `http://127.0.0.1:8765/oauth/youtube/callback`
+- TikTok: `http://127.0.0.1:8765/oauth/tiktok/callback`
+- Facebook: `http://127.0.0.1:8765/oauth/facebook/callback`
+- Instagram: `http://127.0.0.1:8765/oauth/instagram/callback`
+
+Số `8765` là cổng mặc định. **Hãy dùng đúng địa chỉ trang Tài khoản đang hiện** (nếu bạn chạy với `--cong` khác thì số khác), bấm **Chép** rồi dán, đừng gõ tay. Nếu sau này đổi cổng thì phải cập nhật lại địa chỉ ở trang nhà phát triển (trừ ứng dụng Google kiểu Desktop, xem dưới).
+
+Cách làm chung: tạo ứng dụng trên trang nhà phát triển → khai địa chỉ chuyển hướng → chép **Client ID** (TikTok gọi là Client key, Meta gọi là App ID) và **Client Secret** → dán vào khung tương ứng trên trang Tài khoản → bấm **Lưu** → bấm nút thêm tài khoản (ví dụ **Thêm tài khoản**) → trình duyệt mở trang đăng nhập của nền tảng → đồng ý → trang báo "Đã kết nối". Chỉ làm bằng trình duyệt trên chính máy này.
+
+Giao diện các trang nhà phát triển hay đổi tên mục; nếu chỗ nào khác mô tả dưới đây thì tìm mục có nghĩa gần nhất.
+
+### 10.1. YouTube (Google Cloud)
+
+1. Vào https://console.cloud.google.com/ , đăng nhập bằng tài khoản Google **chủ kênh YouTube**, tạo một **Project** mới (tên tùy ý, ví dụ "Cong ty AI").
+2. **APIs & Services → Library**, tìm **YouTube Data API v3**, bấm **Enable**.
+3. **APIs & Services → OAuth consent screen** (màn hình đồng ý): chọn User type **External**, điền tên ứng dụng và email của bạn. Ở bước **Test users**, **thêm chính email Google của bạn**. Chương trình xin hai quyền: tải video lên (`youtube.upload`) và xem thông tin kênh (`youtube.readonly`).
+4. **APIs & Services → Credentials → Create credentials → OAuth client ID**, **Application type = Desktop app**, đặt tên rồi tạo. Chép **Client ID** và **Client secret** dán vào khung YouTube trên trang Tài khoản, bấm **Lưu**.
+5. Bấm **Thêm tài khoản**, chọn đúng kênh và đồng ý. Google có thể cảnh báo "Google hasn't verified this app" (vì app của bạn): bấm **Advanced → Go to ... (unsafe)**; đây là ứng dụng của chính bạn nên an toàn.
+
+Về địa chỉ chuyển hướng: với kiểu **Desktop app**, Google tự chấp nhận địa chỉ `http://127.0.0.1:<cổng bất kỳ>/...` nên **không cần khai gì thêm**. Nếu lỡ tạo kiểu **Web application** thì bắt buộc thêm đúng nguyên văn địa chỉ ở trang Tài khoản vào **Authorized redirect URIs**, nếu không Google báo lỗi `redirect_uri_mismatch`. Cách dễ nhất là dùng Desktop app.
+
+**Quan trọng, đăng nhập lại mỗi 7 ngày:** khi ứng dụng Google còn ở trạng thái **Testing**, Google tự hủy quyền truy cập sau **7 ngày**, bạn sẽ phải bấm **Đăng nhập lại** mỗi tuần. Để hết phiền: vào **OAuth consent screen → Publishing status → Publish app** (chuyển sang **In production**). Dùng riêng một mình vẫn được, **không cần nộp Google duyệt** và bạn vẫn là người dùng duy nhất; chỉ có màn hình cảnh báo "chưa xác minh" như trên mỗi lần đăng nhập. Làm bước này **trước** khi bấm **Thêm tài khoản** thì khỏi phải đăng nhập lại.
+
+### 10.2. TikTok (TikTok for Developers)
+
+1. Vào https://developers.tiktok.com/ , đăng nhập bằng tài khoản TikTok, bấm **Manage apps → Connect an app** (tạo app), điền tên, mô tả, danh mục, đường dẫn Điều khoản/Quyền riêng tư (có thể dùng trang giới thiệu của bạn).
+2. Trong app, **Add products**: thêm **Login Kit** và **Content Posting API**.
+3. **Login Kit**: cấu hình nền tảng **Desktop**, ở **Redirect URI** dán địa chỉ TikTok từ trang Tài khoản (`http://127.0.0.1:8765/oauth/tiktok/callback`).
+4. **Content Posting API**: bật **Direct Post**. Hai quyền (scope) cần: `user.info.basic` và `video.publish`.
+5. Chép **Client key** và **Client secret** dán vào khung TikTok trên trang Tài khoản, bấm **Lưu**, rồi **Thêm tài khoản**.
+
+**Vì sao video TikTok chỉ mình bạn xem được**: app chưa qua **kiểm duyệt (audit)** của TikTok chỉ được đăng ở chế độ riêng tư (`SELF_ONLY`), và tài khoản TikTok của bạn cũng phải để ở chế độ **riêng tư** trong lúc đăng. Muốn đăng công khai: sau khi chạy thử ổn, trong trang app của bạn trên TikTok for Developers nộp yêu cầu **audit** cho Content Posting API (mô tả cách dùng, quay video demo; TikTok trả lời sau vài ngày đến vài tuần). Khi TikTok báo đã duyệt, bật công tắc **Ứng dụng đã qua kiểm duyệt** trong khung TikTok trên trang Tài khoản; từ lúc đó video mới đăng công khai. Đừng bật công tắc này khi chưa được duyệt, vì TikTok sẽ từ chối bài đăng.
+
+### 10.3. Facebook và Instagram (Meta for Developers)
+
+Hai nền tảng dùng **chung một ứng dụng Meta** và chung một khung trên trang Tài khoản.
+
+1. Vào https://developers.facebook.com/ , đăng nhập bằng tài khoản Facebook **quản trị Trang** cần đăng, đăng ký làm nhà phát triển, rồi **Create app**. Chọn loại **Business** (hoặc mục tiêu tương đương "Other / Business") và thêm sản phẩm **Facebook Login**.
+2. **Facebook Login → Settings → Valid OAuth Redirect URIs**: dán **cả hai** địa chỉ (Facebook và Instagram) từ trang Tài khoản:
+   `http://127.0.0.1:8765/oauth/facebook/callback` và `http://127.0.0.1:8765/oauth/instagram/callback`
+3. **Giữ ứng dụng ở chế độ Development** (công tắc chế độ ở thanh trên cùng của trang app; **đừng** chuyển sang Live). Ở chế độ này địa chỉ `http://` trên máy bạn dùng được và bạn (quản trị viên của app) dùng đủ quyền mà **không cần Meta duyệt (App Review)**. Chuyển Live sẽ đòi duyệt app và địa chỉ `https://`.
+4. **App settings → Basic**: chép **App ID** và **App Secret** dán vào khung "Ứng dụng Meta" trên trang Tài khoản, bấm **Lưu**.
+5. Bấm **Thêm Trang Facebook**, đăng nhập, cho phép các quyền được hỏi (chương trình xin: `pages_show_list`, `pages_read_engagement`, `pages_manage_posts`, `publish_video`; thêm `instagram_basic`, `instagram_content_publish` cho Instagram). Chọn đúng Trang ở trang "Chọn Trang Facebook" rồi bấm **Lưu**.
+6. Instagram: tài khoản Instagram phải là loại **Chuyên nghiệp (Professional: Creator hoặc Business)** và đã **liên kết với Trang Facebook** ở bước 5 (trên Instagram: Cài đặt → Loại tài khoản; trên Trang Facebook: Cài đặt → Tài khoản được liên kết). Sau đó bấm **Thêm tài khoản Instagram**.
+
+Điều cần biết về Meta:
+
+- Facebook: video **ngắn** (phần) đăng thành **Reels** của Trang, nhưng Reels chỉ cho **Trang**, không cho trang cá nhân, và tối đa **90 giây**. Phần dài hơn 90 giây đăng thành **video thường trên Trang** (hiện ở bảng điều khiển là "Video trên Trang").
+- Instagram: Reels tối đa 15 phút; video dài hơn thì bị đánh dấu lỗi vĩnh viễn kèm lý do.
+- Quyền truy cập Meta chỉ sống khoảng **60 ngày**. Còn dưới 7 ngày thì tài khoản hiện **Còn N ngày** kèm thông báo, hết hạn thì **Cần đăng nhập lại** (xem mục 12).
+
+## 11. Đăng bài
+
+Thanh trên cùng có bốn trang: **Tổng quan**, **Đăng bài**, **Tài khoản**, **Cài đặt**.
+
+### Thêm tài khoản, tự đăng, giãn cách
+
+![Trang Đăng bài](docs/screenshots/dang-bai.png)
+
+- Mỗi tài khoản đã thêm hiện ở trang **Tài khoản** kèm trạng thái ("Đang hoạt động", "Còn N ngày", "Cần đăng nhập lại"), công tắc **Tự đăng** và nút **Gỡ** (bấm lần nữa để xác nhận gỡ).
+- Bật **Tự đăng** cho tài khoản nào thì **mỗi dự án vừa xong** sẽ tự xếp bài lên tài khoản đó. Tài khoản đang "Cần đăng nhập lại" thì bị bỏ qua (xem mục 12). `phuc-vu` (hoặc bảng điều khiển đang chạy) phải đang bật thì bài mới được đăng.
+- Muốn đăng thủ công một dự án: bấm **Chi tiết** ở dòng dự án, cuối ngăn chi tiết có mục **ĐĂNG**: tick các tài khoản rồi bấm **Đăng**. Bài của dự án hiện ngay bên dưới.
+- Bài nào lên đâu: `ban_dai.mp4` đăng lên **YouTube** (video dài); mỗi `phan_XX.mp4` đăng lên **YouTube Shorts**, **TikTok**, **Facebook Reels** (Trang) và **Instagram Reels**, theo các tài khoản bạn đã thêm.
+- **Khoảng cách đăng**: video dài đăng ngay, các phần đăng lần lượt Phần 1, Phần 2, ... cách nhau một khoảng. Chỉnh ở trang **Cài đặt → Khoảng cách đăng (giờ)**, từ 0 đến 48, mặc định 3. Mỗi tài khoản có hàng riêng, ví dụ YouTube: video dài ngay, Phần 1 sau 3 giờ, Phần 2 sau 6 giờ. Bài trễ giờ (ví dụ lúc máy tắt) thì bài đầu của tài khoản đăng ngay, các bài còn lại tính giãn cách lại từ lúc đó.
+
+### Theo dõi bài đăng
+
+Trang **Đăng bài** có bốn nút lọc: **Chờ**, **Đang tải**, **Đã đăng**, **Lỗi** (hiện số bài lỗi nếu có). Bài đã đăng có liên kết **Xem bài đăng ↗**. Trạng thái bài: Chờ đăng → Đang tải lên → Đã đăng, hoặc Lỗi. Lỗi tạm thời (mạng rớt, nền tảng bận) tự thử lại sau 5 phút, 30 phút, 2 giờ (tối đa 3 lần); lỗi vĩnh viễn (video bị từ chối, quyền sai...) dừng ngay, kèm lý do ở dòng bài.
+
+Video TikTok đăng ở chế độ riêng tư thường **không có liên kết** "Xem bài đăng" (chưa có địa chỉ công khai); vào app TikTok để xem.
+
+## 12. Khi gặp sự cố đăng bài
+
+**"Cần đăng nhập lại"** (chấm đỏ ở trang Tài khoản, kèm thông báo): quyền truy cập đã hết hạn hoặc bị thu hồi. Bấm **Đăng nhập lại** cạnh tài khoản (hoặc nút thêm tài khoản của nền tảng đó), đăng nhập và đồng ý. Bài của tài khoản này vẫn **giữ ở trạng thái Chờ** và sẽ đăng sau khi đăng nhập lại, không mất gì.
+
+**"Còn N ngày"** (màu cam): chỉ có ở Meta (Facebook/Instagram), cho biết quyền truy cập sắp hết hạn trong N ngày. Bấm **Đăng nhập lại** cho sớm, không cần đợi hết hạn. Với YouTube, nếu mỗi tuần đều phải đăng nhập lại thì ứng dụng Google còn ở chế độ Testing, xem 10.1.
+
+**"Không rõ đã đăng xong chưa — kiểm tra trên nền tảng rồi bấm Thử lại hoặc Đánh dấu đã đăng"**: chương trình bị tắt hoặc lỗi giữa lúc đang tải một video, nên không biết bài đã lên chưa (và chương trình **không tự đăng lại** để tránh đăng trùng). Làm như sau:
+
+1. Mở kênh/Trang/tài khoản đó trên YouTube, TikTok, Facebook hoặc Instagram, xem video đã có chưa.
+2. **Đã có**: ở trang **Đăng bài**, lọc **Lỗi**, bấm **Đánh dấu đã đăng** (bấm lần nữa để xác nhận).
+3. **Chưa có**: bấm **Thử lại**; bài quay về Chờ và đăng ở lượt tới.
+4. Không muốn đăng bài này nữa: bấm **Hủy** (bấm lần nữa để xác nhận).
+
+**"Đã đạt giới hạn đăng trong ngày — sẽ thử lại sau"**: nền tảng giới hạn số video mỗi ngày (YouTube có hạn mức API hằng ngày; TikTok/Instagram cũng giới hạn). Không cần làm gì, bài tự thử lại sau nửa đêm.
+
+**Lỗi khi bấm Thêm tài khoản** (trang báo "Chưa kết nối được"): thường do sai Client ID/Secret, sai địa chỉ chuyển hướng (không giống từng ký tự với trang Tài khoản), chưa thêm email của bạn vào Test users (YouTube) hoặc app Meta không ở Development. Sửa ở trang nhà phát triển rồi thử lại; chưa có gì được lưu.
+
+## 13. Lưu ý
 
 - Các thanh hạn mức (5 giờ, tuần) trong `trang-thai` chỉ là **ước tính** dựa trên số lần chương trình đã gọi mỗi thợ, không phải số liệu thật từ hãng. Chỉnh `runs_per_5h`, `runs_per_week` trong `workers.yaml` cho sát gói của bạn. Khi một thợ báo hết hạn mức, chương trình tự chuyển sang thợ khác hoặc chờ.
 - **Nội dung**: chỉ làm truyện gốc hoặc phóng tác truyện dân gian không còn bản quyền. Không yêu cầu chép truyện của người khác. Trưởng nhóm sẽ trả về những bản có dấu hiệu chép.
