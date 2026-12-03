@@ -1,0 +1,1 @@
+"""Video workshop plugin."""

@@ -1,0 +1,55 @@
+"""Tool plugin interface and registry (non-AI pipeline steps)."""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable, Protocol
+
+from congty.config import Company, ConfigError
+
+
+@dataclass
+class ToolContext:
+    company: Company
+    project_folder: Path
+    log: Callable[[str], None]
+
+
+@dataclass
+class ToolResult:
+    ok: bool
+    files: list[Path] = field(default_factory=list)
+    error: str | None = None
+
+
+class ToolPlugin(Protocol):
+    name: str
+
+    def run(self, ctx: ToolContext) -> ToolResult: ...
+
+
+_REGISTRY: dict[str, ToolPlugin] = {}
+# Factories for built-in plugins; the video plugin is appended in Task 9.
+_BUILTIN_FACTORIES: list[Callable[[], ToolPlugin]] = []
+
+
+def register(plugin: ToolPlugin) -> None:
+    _REGISTRY[plugin.name] = plugin
+
+
+def get_plugin(name: str) -> ToolPlugin:
+    try:
+        return _REGISTRY[name]
+    except KeyError:
+        raise ConfigError(f"Không tìm thấy plugin công cụ '{name}'") from None
+
+
+def load_builtin_plugins() -> None:
+    for factory in _BUILTIN_FACTORIES:
+        plugin = factory()
+        if _REGISTRY.get(plugin.name) is None:
+            register(plugin)
+
+
+def clear_registry() -> None:
+    _REGISTRY.clear()
