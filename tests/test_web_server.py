@@ -281,3 +281,54 @@ def test_handle_error_one_line_for_other_errors(srv, capsys):
     text = cap.out + cap.err
     assert "Traceback" not in text
     assert len(text.strip().splitlines()) == 1 and "ValueError" in text
+
+
+# ---------------------------------------------------------------- tài khoản
+@pytest.fixture
+def srv_tk(env):
+    wake = threading.Event()
+    server = make_server(env.company, env.workers, env.store.db_path, wake, port=0,
+                         clock=env.clock, secrets_path=env.tmp / "sec" / "secrets.json")
+    start_in_thread(server)
+    env.port = server.server_address[1]
+    yield env
+    server.shutdown()
+    server.server_close()
+
+
+def test_tai_khoan_routes(srv_tk):
+    e = srv_tk
+    st, d = jreq(e, "GET", "/api/tai-khoan")
+    assert st == 200 and d["accounts"] == []
+    assert d["redirect_uris"]["youtube"] == f"http://127.0.0.1:{e.port}/oauth/youtube/callback"
+    secret = "TOP-SECRET-VALUE-XYZ"
+    st, r = jreq(e, "POST", "/api/tai-khoan/ung-dung",
+                 {"nen_tang": "meta", "client_id": "1234567890123", "client_secret": secret})
+    assert st == 200 and r["apps"]["meta"] == {"configured": True, "client_id_masked": "1234…0123"}
+    st, h, b = req(e, "GET", "/api/tai-khoan")
+    assert secret.encode() not in b and b"1234567890123" not in b
+    from congty.posting import accounts as acc
+    a = acc.upsert_account(e.store, "facebook", "P1", "Trang")
+    st, r = jreq(e, "POST", "/api/tai-khoan/tu-dong", {"id": a.id, "bat": True})
+    assert st == 200 and r["accounts"][0]["auto_post"] is True
+    st, r = jreq(e, "POST", "/api/tai-khoan/kiem-duyet", {"nen_tang": "tiktok", "bat": True})
+    assert st == 200 and r["da_kiem_duyet"]["tiktok"] is True
+    st, r = jreq(e, "POST", "/api/tai-khoan/go", {"id": a.id})
+    assert st == 200 and r["accounts"] == []
+    st, r = jreq(e, "POST", "/api/tai-khoan/go", {"id": a.id})
+    assert st == 404
+
+
+def test_tai_khoan_route_validation(srv_tk):
+    e = srv_tk
+    assert jreq(e, "POST", "/api/tai-khoan/ung-dung", {"nen_tang": "meta"})[0] == 400
+    assert jreq(e, "POST", "/api/tai-khoan/ung-dung",
+                {"nen_tang": "zalo", "client_id": "a", "client_secret": "b"})[0] == 400
+    assert jreq(e, "POST", "/api/tai-khoan/tu-dong", {"id": 1, "bat": "yes"})[0] == 400
+    assert jreq(e, "POST", "/api/tai-khoan/kiem-duyet", {"nen_tang": "facebook", "bat": True})[0] == 400
+    st, h, b = req(e, "POST", "/api/tai-khoan/go", raw=b"{}",
+                   headers={"Content-Type": "text/plain"})
+    assert st == 415
+    st, h, b = req(e, "POST", "/api/tai-khoan/go", body={"id": 1},
+                   headers={"Origin": "http://evil.example"})
+    assert st == 403

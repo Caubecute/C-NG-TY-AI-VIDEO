@@ -15,6 +15,7 @@ from urllib.parse import unquote, urlsplit
 
 from ..actions import Actions, ActionError
 from ..engine import Engine
+from ..secrets_store import SecretsStore
 from ..snapshot import snapshot
 from ..store import Store
 
@@ -102,7 +103,7 @@ class _Server(ThreadingHTTPServer):
 
 def make_server(company, workers, db_path: Path, wake: threading.Event,
                 host: str = "127.0.0.1", port: int = 8765,
-                clock=datetime.now) -> ThreadingHTTPServer:
+                clock=datetime.now, secrets_path: Path | None = None) -> ThreadingHTTPServer:
     db_path = Path(db_path)
     lock = threading.Lock()  # dùng chung cho mọi request (Actions)
 
@@ -146,7 +147,9 @@ def make_server(company, workers, db_path: Path, wake: threading.Event,
         def _ctx(self):
             store = Store(db_path)
             engine = Engine(company, workers, store, runner=_never_run, clock=clock)
-            return store, engine, Actions(engine, store, wake, lock)
+            secrets = SecretsStore(secrets_path) if secrets_path is not None else None
+            return store, engine, Actions(engine, store, wake, lock, secrets=secrets,
+                                          port=self.server.server_address[1])
 
         def _guard(self, fn) -> None:
             store = None
@@ -188,6 +191,8 @@ def make_server(company, workers, db_path: Path, wake: threading.Event,
                 def f(store, engine, actions):
                     self._json(200, snapshot(engine, store, clock()))
                 return self._guard(f)
+            if path == "/api/tai-khoan":
+                return self._guard(lambda store, engine, actions: self._json(200, actions.tai_khoan()))
             if path.startswith("/api/du-an/"):
                 def f(store, engine, actions):
                     pid = self._pid(path[len("/api/du-an/"):])
@@ -322,6 +327,20 @@ def make_server(company, workers, db_path: Path, wake: threading.Event,
             return v
 
         @staticmethod
+        def _req_str(d: dict, key: str) -> str:
+            v = d.get(key)
+            if not isinstance(v, str):
+                raise _BadRequest()
+            return v
+
+        @staticmethod
+        def _req_bool(d: dict, key: str) -> bool:
+            v = d.get(key)
+            if not isinstance(v, bool):
+                raise _BadRequest()
+            return v
+
+        @staticmethod
         def _opt_bool(d: dict, key: str) -> bool | None:
             v = d.get(key)
             if v is not None and not isinstance(v, bool):
@@ -345,7 +364,8 @@ def make_server(company, workers, db_path: Path, wake: threading.Event,
                 return self._err(403, "Nguồn gửi không hợp lệ")
             path = urlsplit(self.path).path
             routes = {"/api/giao", "/api/duyet", "/api/bo", "/api/thu-lai", "/api/mo",
-                      "/api/cai-dat"}
+                      "/api/cai-dat", "/api/tai-khoan/ung-dung", "/api/tai-khoan/go",
+                      "/api/tai-khoan/tu-dong", "/api/tai-khoan/kiem-duyet"}
             if path not in routes:
                 return self._err(404, "Không tìm thấy")
             try:
@@ -368,6 +388,16 @@ def make_server(company, workers, db_path: Path, wake: threading.Event,
                     out = actions.bo(self._int(d, "pid"))
                 elif path == "/api/thu-lai":
                     out = actions.thu_lai(self._int(d, "pid"))
+                elif path == "/api/tai-khoan/ung-dung":
+                    out = actions.luu_ung_dung(self._req_str(d, "nen_tang"),
+                                               self._req_str(d, "client_id"),
+                                               self._req_str(d, "client_secret"))
+                elif path == "/api/tai-khoan/go":
+                    out = actions.go_tai_khoan(self._int(d, "id"))
+                elif path == "/api/tai-khoan/tu-dong":
+                    out = actions.tu_dong(self._int(d, "id"), self._req_bool(d, "bat"))
+                elif path == "/api/tai-khoan/kiem-duyet":
+                    out = actions.kiem_duyet(self._req_str(d, "nen_tang"), self._req_bool(d, "bat"))
                 elif path == "/api/cai-dat":
                     out = actions.cai_dat(
                         self._opt_str(d, "default_mode"),

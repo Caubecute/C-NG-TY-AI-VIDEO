@@ -61,6 +61,11 @@ CREATE TABLE IF NOT EXISTS workers (
   worker_id TEXT PRIMARY KEY, runs TEXT NOT NULL DEFAULT '[]',
   blocked_until REAL, busy_project INTEGER, busy_label TEXT, busy_since REAL);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS accounts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, platform TEXT NOT NULL, remote_id TEXT NOT NULL,
+  name TEXT NOT NULL DEFAULT '', auto_post INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'ok', token_expires_at REAL, created_at REAL NOT NULL,
+  UNIQUE(platform, remote_id));
 """
 
 _PROJECT_COLS = [f.name for f in fields(Project)]

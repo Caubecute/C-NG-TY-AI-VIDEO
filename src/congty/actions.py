@@ -8,6 +8,9 @@ from pathlib import Path
 
 from .engine import MODES, Engine
 from .engine_parts import parse_ideas, read_parts
+from .posting import accounts as _acc
+from .secrets_store import SecretsStore
+from .util import now as _now
 from .scheduler import schedule_enabled as _schedule_enabled
 from .snapshot import DEFAULT_MODE, project_dict, settings_dict
 from .store import Project, Store
@@ -41,12 +44,27 @@ def _num(v: float) -> str:
     return str(int(v)) if v.is_integer() else repr(v)
 
 
+APP_PLATFORMS = ("youtube", "tiktok", "meta")
+REDIRECT_PLATFORMS = ("youtube", "tiktok", "facebook", "instagram")
+KIEM_DUYET_PLATFORMS = ("youtube", "tiktok")
+
+
+def mask_id(value: str) -> str:
+    """Che mã khách hàng: 4 ký tự đầu + … + 4 ký tự cuối; quá ngắn thì chỉ ••••."""
+    if len(value) < 10:
+        return "••••"
+    return f"{value[:4]}…{value[-4:]}"
+
+
 class Actions:
     def __init__(self, engine: Engine, store: Store, wake: threading.Event | None = None,
-                 lock: threading.Lock | None = None):
+                 lock: threading.Lock | None = None, secrets: SecretsStore | None = None,
+                 port: int = 8765):
         self.engine = engine
         self.store = store
         self.wake = wake
+        self._secrets = secrets
+        self.port = port
         # hai lần bấm liền nhau không chạy chồng (máy chủ web dùng chung một khóa cho mọi request)
         self._lock = lock if lock is not None else threading.Lock()
 
@@ -169,3 +187,74 @@ class Actions:
                 parts = []
         return {"project": project_dict(self.engine, p), "files": files, "ideas": ideas,
                 "story": story, "parts": parts, "dang_bai": dang_bai, "videos": videos}
+
+    # ------------------------------------------------------------ tài khoản & ứng dụng
+    @property
+    def secrets(self) -> SecretsStore:
+        if self._secrets is None:
+            try:
+                self._secrets = SecretsStore()
+            except ValueError as exc:
+                raise ActionError(str(exc), 500) from None
+        return self._secrets
+
+    def _account(self, account_id: int):
+        a = _acc.get_account(self.store, account_id)
+        if a is None:
+            raise ActionError(f"Không tìm thấy tài khoản #{account_id}", 404)
+        return a
+
+    def tai_khoan(self) -> dict:
+        """Chỉ trả mã ứng dụng đã che và tên tài khoản; không bao giờ trả khóa bí mật hay token."""
+        apps = {}
+        for pf in APP_PLATFORMS:
+            cred = self.secrets.get(f"app:{pf}") or {}
+            cid = cred.get("client_id")
+            ok = bool(cid) and bool(cred.get("client_secret"))
+            apps[pf] = {"configured": ok, "client_id_masked": mask_id(cid) if ok else ""}
+        t = _now()
+        accounts = []
+        for a in _acc.list_accounts(self.store):
+            days = None
+            if a.token_expires_at is not None:
+                days = math.floor((a.token_expires_at - t) / 86400)
+            accounts.append({"id": a.id, "platform": a.platform, "name": a.name,
+                             "auto_post": a.auto_post, "status": a.status,
+                             "expires_in_days": days})
+        return {"apps": apps, "accounts": accounts,
+                "redirect_uris": {p: f"http://127.0.0.1:{self.port}/oauth/{p}/callback"
+                                  for p in REDIRECT_PLATFORMS},
+                "da_kiem_duyet": {p: self.store.get_setting(f"da_kiem_duyet_{p}") == "1"
+                                  for p in KIEM_DUYET_PLATFORMS}}
+
+    def luu_ung_dung(self, platform: str, client_id: str, client_secret: str) -> dict:
+        if platform not in APP_PLATFORMS:
+            raise ActionError(f"Nền tảng không hợp lệ: {platform} (chọn youtube, tiktok hoặc meta)", 400)
+        client_id = (client_id or "").strip()
+        client_secret = (client_secret or "").strip()
+        if not client_id or not client_secret:
+            raise ActionError("Cần nhập cả mã ứng dụng và khóa bí mật", 400)
+        with self._lock:
+            self.secrets.set(f"app:{platform}", {"client_id": client_id,
+                                                  "client_secret": client_secret})
+        return self.tai_khoan()
+
+    def go_tai_khoan(self, account_id: int) -> dict:
+        with self._lock:
+            self._account(account_id)
+            _acc.delete_account(self.store, account_id)
+            self.secrets.delete(_acc.token_key(account_id))
+        return self.tai_khoan()
+
+    def tu_dong(self, account_id: int, value: bool) -> dict:
+        with self._lock:
+            self._account(account_id)
+            _acc.set_auto_post(self.store, account_id, bool(value))
+        return self.tai_khoan()
+
+    def kiem_duyet(self, platform: str, value: bool) -> dict:
+        if platform not in KIEM_DUYET_PLATFORMS:
+            raise ActionError(f"Nền tảng không hợp lệ: {platform} (chọn youtube hoặc tiktok)", 400)
+        with self._lock:
+            self.store.set_setting(f"da_kiem_duyet_{platform}", "1" if value else "0")
+        return self.tai_khoan()
