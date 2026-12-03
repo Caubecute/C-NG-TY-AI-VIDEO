@@ -807,7 +807,7 @@ def test_classify_error_codes():
     assert classify_error({"error": {"code": "spam_risk_too_many_posts"}}) == "daily"
     assert classify_error({"error": {"code": "rate_limit_exceeded"}}) == "transient"
     assert classify_error({"error": {"code": "invalid_param"}}) is None
-    for code in (4, 17, 32, 613):
+    for code in (1, 2, 4, 17, 32, 341, 613):
         assert classify_error({"error": {"code": code}}) == "transient"
     assert classify_error({"error": {"code": 100, "is_transient": True}}) == "transient"
     assert classify_error({"error": {"code": 9}}) == "daily"
@@ -833,3 +833,100 @@ def test_tiktok_too_long_for_creator_is_permanent_before_upload(fake, up, tmp_pa
     assert e.value.permanent and "700" in e.value.message and "600" in e.value.message
     assert not fake.find("tiktok", "POST", r"/api/post/publish/video/init/")
     assert not fake.find("tiktok", "PUT")
+
+
+# ------------------------------------------------------------------ Q12 vòng 2: hỏi sau cam kết
+def test_youtube_final_drop_query_4xx_is_recover(fake, up, tmp_path):
+    fake.respond_once("youtube", "PUT", r"/upload/videos", DROP)
+    fake.respond_once("youtube", "PUT", r"/upload/videos",
+                      (404, {"error": {"code": 404, "message": "Not Found"}}))
+    with pytest.raises(PlatformError) as e:
+        run(up, "youtube", tmp_path, 1000)
+    assert_recover(e)
+    assert "Not Found" in e.value.message
+
+
+@pytest.mark.parametrize("resp", [
+    (401, {"error": {"code": "access_token_invalid", "message": "expired"}}),
+    (400, {"error": {"code": "invalid_publish_id", "message": "không có"}}),
+    (200, {"data": {}, "error": {"code": "scope_not_authorized", "message": "scope"}}),
+])
+def test_tiktok_status_query_4xx_after_final_chunk_is_recover(fake, up, tmp_path, resp):
+    fake.respond_once("tiktok", "POST", r"/api/post/publish/status/fetch/", resp)
+    with pytest.raises(PlatformError) as e:
+        run(up, "tiktok", tmp_path, 1000)
+    assert_recover(e)
+    assert len(fake.find("tiktok", "POST", r"/api/post/publish/status/fetch/")) == 1
+
+
+@pytest.mark.parametrize("ids", ["7300", [None], [{"x": 1}], [True], ["abc/def"], 5])
+def test_tiktok_malformed_post_id_still_success(fake, up, tmp_path, ids):
+    fake.add_route("tiktok", "POST", r"/api/post/publish/status/fetch/", lambda f, r: (
+        200, {"data": {"status": "PUBLISH_COMPLETE", "publicaly_available_post_id": ids},
+              "error": {"code": "ok", "message": "", "log_id": "x"}}))
+    res, _ = run(up, "tiktok", tmp_path, 1000, da_kiem_duyet_tiktok="1")
+    assert res.remote_id.startswith("v_pub_file~") and res.url is None
+
+
+def test_tiktok_creator_username_odd_gives_no_url(fake, up, tmp_path):
+    fake.tiktok_post_ids = [7300000000000000002]
+    fake.tiktok_username = None
+    res, _ = run(up, "tiktok", tmp_path, 1000, da_kiem_duyet_tiktok="1")
+    assert res.remote_id == "7300000000000000002" and res.url is None
+
+
+def test_facebook_reel_status_query_4xx_after_finish_is_recover(fake, up, tmp_path):
+    fake.respond_once("facebook", "GET", r"/api/fbreel\d+", (400, {"error": {
+        "message": "Unsupported get request", "type": "GraphMethodException", "code": 100}}))
+    with pytest.raises(PlatformError) as e:
+        run(up, "facebook", tmp_path, 1000, kind="reel")
+    assert_recover(e)
+    assert "Unsupported get request" in e.value.message
+
+
+def test_facebook_reel_status_daily_cap_after_finish_is_recover(fake, up, tmp_path):
+    """Kể cả lỗi hạn mức khi HỎI (sau finish) cũng không được hẹn tải lại."""
+    fake.respond_once("facebook", "GET", r"/api/fbreel\d+", (400, {"error": {
+        "message": "limit", "code": 9}}))
+    with pytest.raises(PlatformError) as e:
+        run(up, "facebook", tmp_path, 1000, kind="reel", upload_poll_timeout_seconds="0")
+    assert_recover(e)
+    assert e.value.retry_after is None
+
+
+def test_instagram_permalink_4xx_after_publish_still_success(fake, up, tmp_path):
+    fake.ig_status_seq = ["FINISHED"]
+    fake.respond_once("instagram", "GET", r"/api/igm\d+", (400, {"error": {
+        "message": "Unsupported get request", "code": 100}}))
+    res, _ = run(up, "instagram", tmp_path, 1000, kind="reel")
+    assert res.remote_id.startswith("igm") and res.url is None
+
+
+@pytest.mark.parametrize("data", [
+    {"error": 5}, {"error": {"code": 100, "error_subcode": [1]}},
+    {"error": {"code": 403, "errors": 7}}, {"error": {"code": 403, "errors": [{"reason": []}]}},
+    {"error": {"code": ["x"]}}, [], None, "x",
+])
+def test_classify_error_odd_shapes_return_none(data):
+    from congty.posting.http import _error_from_body, classify_error
+    assert classify_error(data) is None
+    import json as _json
+    err = _error_from_body(_json.dumps(data).encode(), 400)
+    assert err.permanent is True
+
+
+def test_recover_error_never_goes_back_to_cho_when_account_needs_relogin(tmp_path):
+    """Lỗi RECOVER (vĩnh viễn) xảy ra lúc tài khoản vừa bị đánh dấu cần đăng nhập lại:
+    vẫn `loi`, không quay về `cho` (sẽ tải lại → đăng trùng)."""
+    store, secrets, ids = _outbox_setup(tmp_path, ("youtube",))
+    a = acc.find_account(store, "youtube", REMOTE["youtube"])
+
+    def uploader(post, account, token, path, settings):
+        with store._conn:
+            store._conn.execute("UPDATE accounts SET status='can_dang_nhap_lai' WHERE id=?",
+                                (account.id,))
+        raise PlatformError(f"{RECOVER_MESSAGE} (Lỗi mạng)", True, None)
+    process_due(store, secrets, {"youtube": uploader}, time.time(), log=lambda *a, **k: None)
+    p = get_post(store, ids["youtube"])
+    assert p.status == "loi" and p.error.startswith(RECOVER_MESSAGE) and a is not None
+    store.close()

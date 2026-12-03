@@ -145,16 +145,23 @@ def upload(post: Post, account: Account, token: str, file_path: Path,
             return data
         return None
 
-    with c.committed():  # đang đăng: quá hạn / lỗi khi hỏi → không tải lại
+    with c.committed(strict=True):  # đang đăng: mọi lỗi khi hỏi / quá hạn → không tải lại
         done = c.poll(check, settings, "TikTok")
     if done.get("status") == "FAILED":  # TikTok báo rõ là không đăng → thử lại được
         reason = str(done.get("fail_reason") or "không rõ lý do")[:200]
         raise PlatformError(f"TikTok không đăng được video: {reason}",
                             reason not in _TEMP_FAIL, None)
-    ids = done.get("publicaly_available_post_id") or []  # (sic) tên trường của TikTok
+    with c.committed(strict=True):  # đã đăng: dữ liệu lạ không được gây tải lại
+        return _result(done, info, str(publish_id))
+
+
+def _result(done: dict, info: dict, publish_id: str) -> UploadResult:
+    ids = done.get("publicaly_available_post_id")  # (sic) tên trường của TikTok
+    first = ids[0] if isinstance(ids, list) and ids else None
+    vid = str(first) if isinstance(first, (int, str)) and not isinstance(first, bool) else ""
+    if not vid.isdigit():  # riêng tư / chưa duyệt / dữ liệu lạ: chưa có id công khai
+        return UploadResult(publish_id, None)
     username = info.get("creator_username")
-    if ids:
-        vid = str(ids[0])
-        url = f"https://www.tiktok.com/@{username}/video/{vid}" if username else None
-        return UploadResult(vid, url)
-    return UploadResult(str(publish_id), None)  # riêng tư / chưa duyệt: chưa có id công khai
+    ok_name = isinstance(username, str) and username and "/" not in username
+    url = f"https://www.tiktok.com/@{username}/video/{vid}" if ok_name else None
+    return UploadResult(vid, url)

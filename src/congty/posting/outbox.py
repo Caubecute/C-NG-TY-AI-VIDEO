@@ -453,15 +453,15 @@ def _process_one(store: Store, secrets: SecretsStore, uploaders: dict[str, Uploa
 
 def _failed(store: Store, post: Post, account: _acc.Account, message: str, permanent: bool,
             now: float, log, retry_after: float | None = None) -> None:
+    label = _label(post, account)
+    if permanent:  # trước nhánh đăng nhập lại: lỗi RECOVER không bao giờ quay về `cho`
+        _set(store, post.id, "dang_tai", status="loi", error=message, next_try_at=None)
+        log("error", f"Đăng lỗi ({label}): {message}", post.project_id, toast=True)
+        return
     cur = _acc.get_account(store, account.id)
     if cur is not None and cur.status != "ok":
         # cần đăng nhập lại: giữ nguyên chờ, không tốn lượt (oauth đã báo một lần)
         _set(store, post.id, "dang_tai", status="cho", error=message)
-        return
-    label = _label(post, account)
-    if permanent:
-        _set(store, post.id, "dang_tai", status="loi", error=message, next_try_at=None)
-        log("error", f"Đăng lỗi ({label}): {message}", post.project_id, toast=True)
         return
     if retry_after is not None and retry_after > 0:
         # hết hạn mức đăng trong ngày: hẹn lại, không tính lượt thử

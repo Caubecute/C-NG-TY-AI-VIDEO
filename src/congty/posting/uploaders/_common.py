@@ -48,14 +48,17 @@ def recover_error(detail: str, status: int | None = None) -> PlatformError:
 
 
 @contextmanager
-def committed():
+def committed(strict: bool = False):
     """Bao bước sau điểm cam kết: lỗi tạm thời / lỗi bất ngờ → lỗi vĩnh viễn RECOVER.
-    Giữ nguyên lỗi vĩnh viễn (nền tảng đã từ chối rõ ràng) và lỗi hết hạn mức ngày
-    (nền tảng từ chối nên chưa đăng; hàng chờ hẹn lại sau nửa đêm)."""
+    Mặc định (bao chính yêu cầu cam kết: khúc cuối, finish, media_publish) giữ nguyên lỗi
+    vĩnh viễn và lỗi hết hạn mức ngày: đó là lời từ chối của nền tảng cho yêu cầu ấy, nên
+    chưa đăng. `strict=True` (bao các lần HỎI trạng thái sau cam kết): MỌI lỗi → RECOVER,
+    vì lỗi khi hỏi (kể cả 4xx) không cho biết bài đã lên hay chưa. Phán quyết của nền tảng
+    (TikTok FAILED, Reels lỗi xử lý) được trả về như giá trị và xử lý ngoài khối này."""
     try:
         yield
     except PlatformError as exc:
-        if exc.permanent or exc.retry_after is not None:
+        if not strict and (exc.permanent or exc.retry_after is not None):
             raise
         raise recover_error(exc.message, exc.status) from None
     except Exception as exc:  # noqa: BLE001

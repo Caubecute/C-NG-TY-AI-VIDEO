@@ -52,7 +52,14 @@ def until_after_midnight(now: datetime | None = None) -> float:
 
 def classify_error(data) -> str | None:
     """"daily" (hết hạn mức ngày), "transient" (giới hạn tốc độ / lỗi tạm) hoặc None,
-    theo mã lỗi trong thân phản hồi của Google / TikTok / Meta."""
+    theo mã lỗi trong thân phản hồi của Google / TikTok / Meta. Thân lạ → None (không ném)."""
+    try:
+        return _classify(data)
+    except (TypeError, AttributeError, ValueError):
+        return None
+
+
+def _classify(data) -> str | None:
     err = data.get("error") if isinstance(data, dict) else None
     if not isinstance(err, dict):
         return None

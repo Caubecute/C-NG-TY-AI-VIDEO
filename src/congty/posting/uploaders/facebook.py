@@ -85,11 +85,12 @@ def _reel(post: Post, account: Account, token: str, file_path: Path, size: int,
         if done.get("success") is not True:
             raise PlatformError("Facebook chưa xác nhận đăng Reels", False, None)
 
-        def check():
-            d = request_json("GET", f"{api}/{vid}", headers=c.bearer(token),
-                             params={"fields": "status"})
-            return _reel_state(d.get("status"))
+    def check():
+        d = request_json("GET", f"{api}/{vid}", headers=c.bearer(token),
+                         params={"fields": "status"})
+        return _reel_state(d.get("status"))
 
+    with c.committed(strict=True):  # hỏi trạng thái sau finish: mọi lỗi → RECOVER
         state, why = c.poll(check, settings, "Facebook")
     if state == "error":
         raise PlatformError(f"Facebook không xử lý được Reels: {why}"[:300], True, None)
