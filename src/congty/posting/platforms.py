@@ -1,10 +1,13 @@
 """Điểm cuối và giới hạn của từng nền tảng, gom một chỗ (tests ghi đè bằng `override_base_urls`).
-Xác nhận theo tài liệu chính thức lúc lập kế hoạch; TikTok PKCE dùng SHA-256 dạng hex."""
+Xác nhận theo tài liệu chính thức (2026-12-03): TikTok Login Kit Desktop yêu cầu code_challenge là
+SHA-256 dạng **hex** của code_verifier, code_challenge_method=S256; Google dùng S256 base64url
+(RFC 7636). Meta Graph API v25.0 (còn hỗ trợ tới 29/07/2028; bản mới nhất lúc này là v26.0)."""
 from __future__ import annotations
 
 import copy
 
-GRAPH = "https://graph.facebook.com/v21.0"
+GRAPH_VERSION = "v25.0"
+GRAPH = f"https://graph.facebook.com/{GRAPH_VERSION}"
 
 PLATFORMS: dict[str, dict] = {
     "youtube": {
@@ -14,6 +17,7 @@ PLATFORMS: dict[str, dict] = {
         "upload_base": "https://www.googleapis.com/upload/youtube/v3",
         "scopes": ["https://www.googleapis.com/auth/youtube.upload",
                    "https://www.googleapis.com/auth/youtube.readonly"],
+        "scope_sep": " ",
         "pkce": "s256",
     },
     "tiktok": {
@@ -21,16 +25,18 @@ PLATFORMS: dict[str, dict] = {
         "token_url": "https://open.tiktokapis.com/v2/oauth/token/",
         "api_base": "https://open.tiktokapis.com/v2",
         "upload_base": "https://open.tiktokapis.com/v2",
-        "scopes": ["user.info.basic", "video.publish", "video.upload"],
+        "scopes": ["user.info.basic", "video.publish"],
+        "scope_sep": ",",
         "pkce": "hex",
     },
     "facebook": {
-        "auth_url": "https://www.facebook.com/v21.0/dialog/oauth",
+        "auth_url": f"https://www.facebook.com/{GRAPH_VERSION}/dialog/oauth",
         "token_url": f"{GRAPH}/oauth/access_token",
         "api_base": GRAPH,
-        "upload_base": "https://graph-video.facebook.com/v21.0",
-        "scopes": ["pages_show_list", "pages_manage_posts", "pages_read_engagement",
-                   "instagram_basic", "instagram_content_publish"],
+        "upload_base": f"https://graph-video.facebook.com/{GRAPH_VERSION}",
+        "scopes": ["pages_show_list", "pages_read_engagement", "pages_manage_posts",
+                   "publish_video"],
+        "scope_sep": ",",
         "pkce": None,
         "fb_reels_max_seconds": 90,
         "ig_reels_max_seconds": 900,
@@ -38,6 +44,7 @@ PLATFORMS: dict[str, dict] = {
 }
 # Instagram dùng ứng dụng + đăng nhập Facebook
 PLATFORMS["instagram"] = copy.deepcopy(PLATFORMS["facebook"])
+PLATFORMS["instagram"]["scopes"] += ["instagram_basic", "instagram_content_publish"]
 
 _PRISTINE = copy.deepcopy(PLATFORMS)
 _URL_KEYS = ("auth_url", "token_url", "api_base", "upload_base")

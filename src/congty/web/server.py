@@ -2,6 +2,7 @@
 Handler không bao giờ chạy engine: chỉ đổi trạng thái qua `Actions` rồi đánh thức vòng phục vụ."""
 from __future__ import annotations
 
+import html
 import json
 import mimetypes
 import os
@@ -11,10 +12,12 @@ import threading
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from ..actions import Actions, ActionError
 from ..engine import Engine
+from ..posting import oauth
+from ..posting.http import PlatformError
 from ..secrets_store import SecretsCorrupt, SecretsStore
 from ..snapshot import snapshot
 from ..store import Store
@@ -38,6 +41,40 @@ def _content_type(path: Path) -> str:
     if ext in _TYPES:
         return _TYPES[ext]
     return mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+
+
+_PAGE_CSP = ("default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; "
+             "base-uri 'none'; frame-ancestors 'none'")
+_PAGE_STYLE = ("body{font-family:system-ui,sans-serif;background:#f4f5f7;color:#1d2433;margin:0}"
+               "main{max-width:34rem;margin:4rem auto;background:#fff;padding:2rem;"
+               "border-radius:12px;box-shadow:0 2px 12px #0001}"
+               "h1{font-size:1.4rem;margin-top:0}.loi h1{color:#b42318}"
+               "label{display:block;padding:.5rem 0}button{font:inherit;padding:.5rem 1.2rem;"
+               "border:0;border-radius:8px;background:#2563eb;color:#fff;cursor:pointer}"
+               "a{color:#2563eb}")
+
+
+def _page_html(title: str, paras: list[str], extra: str = "", error: bool = False) -> bytes:
+    """Trang HTML tối giản cho luồng OAuth; mọi chữ đều được escape."""
+    body = "".join(f"<p>{html.escape(p)}</p>" for p in paras)
+    doc = ("<!doctype html><html lang=\"vi\"><head><meta charset=\"utf-8\">"
+           "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+           f"<title>{html.escape(title)} — Công ty AI</title><style>{_PAGE_STYLE}</style></head>"
+           f"<body><main class=\"{'loi' if error else 'ok'}\"><h1>{html.escape(title)}</h1>"
+           f"{body}{extra}<p><a href=\"/#tai-khoan\">Về trang Tài khoản</a></p></main>"
+           "</body></html>")
+    return doc.encode("utf-8")
+
+
+def _choose_form(platform: str, res: dict) -> str:
+    items = res["choose"]
+    rows = "".join(
+        f"<label><input type=\"checkbox\" name=\"remote_id\" value=\"{html.escape(i['remote_id'])}\""
+        f"{' checked' if len(items) == 1 else ''}> {html.escape(i['name'])}</label>"
+        for i in items)
+    return ("<form method=\"post\" action=\"/oauth/chon\">"
+            f"<input type=\"hidden\" name=\"pending_id\" value=\"{html.escape(res['pending_id'])}\">"
+            f"{rows}<p><button type=\"submit\">Lưu</button></p></form>")
 
 
 def _never_run(*_a, **_k):
@@ -144,6 +181,104 @@ def make_server(company, workers, db_path: Path, wake: threading.Event,
         def _err(self, status: int, msg: str) -> None:
             self._json(status, {"loi": msg})
 
+        def _page(self, status: int, title: str, paras: list[str], extra: str = "",
+                  error: bool = False) -> None:
+            self._send(status, _page_html(title, paras, extra, error), "text/html; charset=utf-8",
+                       {"Content-Security-Policy": _PAGE_CSP, "X-Content-Type-Options": "nosniff",
+                        # same-origin (không phải no-referrer): form Lưu vẫn gửi Origin thật
+                        "Referrer-Policy": "same-origin"})
+
+        def _page_guard(self, fn) -> None:
+            """Như _guard nhưng trả trang HTML (luồng OAuth chạy trong tab trình duyệt)."""
+            store = None
+            fail = "Chưa kết nối được"
+            try:
+                try:
+                    store, engine, actions = self._ctx()
+                    fn(store, actions)
+                except oauth.OAuthError as exc:
+                    self._page(exc.status, fail, [str(exc)], error=True)
+                except PlatformError as exc:
+                    self._page(502, fail, [f"Nền tảng trả lỗi: {exc.message}",
+                                           "Chưa lưu gì — thử lại sau ít phút."], error=True)
+                except SecretsCorrupt as exc:
+                    self._page(500, fail, [str(exc)], error=True)
+                except ActionError as exc:
+                    self._page(exc.status, fail, [str(exc)], error=True)
+                except _CLIENT_GONE:
+                    self.close_connection = True
+                except Exception as exc:  # không lộ traceback; không ghi chi tiết (có thể chứa token)
+                    try:
+                        if store is not None:
+                            store.add_event("error", f"Lỗi kết nối tài khoản: {type(exc).__name__}")
+                    except Exception:
+                        pass
+                    try:
+                        self._page(500, "Lỗi máy chủ", [f"Lỗi máy chủ: {type(exc).__name__}"],
+                                   error=True)
+                    except Exception:
+                        pass
+            finally:
+                if store is not None:
+                    store.close()
+
+        def _connected_page(self, res: dict) -> None:
+            names = [f"{oauth.NAMES[a['platform']]}: {a['name']}" for a in res["accounts"]]
+            self._page(200, "Đã kết nối", ["Đã kết nối " + ", ".join(names) + ".",
+                                           "Có thể đóng trang này."])
+
+        def _oauth_get(self, path: str) -> None:
+            parts = path.split("/")  # ["", "oauth", nen_tang, hanh_dong]
+            if (len(parts) != 4 or parts[2] not in oauth.PLATFORM_NAMES
+                    or parts[3] not in ("bat-dau", "callback")):
+                return self._err(404, "Không tìm thấy")
+            if self.command == "HEAD":  # bắt đầu / callback có tác dụng phụ
+                return self._send(405, b"", "text/plain; charset=utf-8", {"Allow": "GET"})
+            platform, action = parts[2], parts[3]
+            redirect = oauth.redirect_uri(self.server.server_address[1], platform)
+
+            def f(store, actions):
+                if action == "bat-dau":
+                    url = oauth.start(platform, redirect, store, actions.secrets)
+                    return self._send(302, b"", "text/plain; charset=utf-8",
+                                      {"Location": url, "Referrer-Policy": "no-referrer"})
+                q = {k: v[0] for k, v in
+                     parse_qs(urlsplit(self.path).query, keep_blank_values=True).items()}
+                res = oauth.finish(platform, q, redirect, store, actions.secrets)
+                if "choose" in res:
+                    what = "Trang Facebook" if platform == "facebook" else "tài khoản Instagram"
+                    return self._page(200, f"Chọn {what}",
+                                      [f"Chọn {what} muốn nối với công ty rồi bấm Lưu."],
+                                      _choose_form(platform, res))
+                self._connected_page(res)
+
+            self._page_guard(f)
+
+        def _oauth_choose(self) -> None:
+            ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+            if ctype != "application/x-www-form-urlencoded":
+                return self._page(415, "Chưa kết nối được",
+                                  ["Cần gửi biểu mẫu từ trang chọn Trang."], error=True)
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                n = -1
+            if n < 0 or n > MAX_BODY:
+                return self._page(400, "Chưa kết nối được", [BAD_DATA], error=True)
+            try:
+                form = parse_qs(self.rfile.read(n).decode("utf-8"), keep_blank_values=True)
+            except UnicodeDecodeError:
+                return self._page(400, "Chưa kết nối được", [BAD_DATA], error=True)
+            pending = form.get("pending_id") or [""]
+            if len(pending) != 1 or not pending[0]:
+                return self._page(400, "Chưa kết nối được", [BAD_DATA], error=True)
+
+            def f(store, actions):
+                res = oauth.choose(pending[0], form.get("remote_id") or [], store, actions.secrets)
+                self._connected_page(res)
+
+            self._page_guard(f)
+
         def _ctx(self):
             store = Store(db_path)
             engine = Engine(company, workers, store, runner=_never_run, clock=clock)
@@ -202,6 +337,8 @@ def make_server(company, workers, db_path: Path, wake: threading.Event,
                 return self._guard(f)
             if path.startswith("/tep/"):
                 return self._guard(lambda store, engine, actions: self._file(store, engine, path))
+            if path.startswith("/oauth/"):
+                return self._oauth_get(path)
             self._err(404, "Không tìm thấy")
 
         do_HEAD = do_GET
@@ -365,6 +502,8 @@ def make_server(company, workers, db_path: Path, wake: threading.Event,
             if origin is not None and origin.lower() not in {f"http://{h}" for h in self._hosts()}:
                 return self._err(403, "Nguồn gửi không hợp lệ")
             path = urlsplit(self.path).path
+            if path == "/oauth/chon":  # biểu mẫu cùng nguồn: nơi DUY NHẤT nhận form-urlencoded
+                return self._oauth_choose()
             routes = {"/api/giao", "/api/duyet", "/api/bo", "/api/thu-lai", "/api/mo",
                       "/api/cai-dat", "/api/tai-khoan/ung-dung", "/api/tai-khoan/go",
                       "/api/tai-khoan/tu-dong", "/api/tai-khoan/kiem-duyet"}

@@ -9,6 +9,7 @@ from pathlib import Path
 from .engine import MODES, Engine
 from .engine_parts import parse_ideas, read_parts
 from .posting import accounts as _acc
+from .posting.oauth import redirect_uri as _redirect_uri
 from .secrets_store import SecretsStore
 from .util import now as _now
 from .scheduler import schedule_enabled as _schedule_enabled
@@ -222,8 +223,7 @@ class Actions:
                              "auto_post": a.auto_post, "status": a.status,
                              "expires_in_days": days})
         return {"apps": apps, "accounts": accounts,
-                "redirect_uris": {p: f"http://127.0.0.1:{self.port}/oauth/{p}/callback"
-                                  for p in REDIRECT_PLATFORMS},
+                "redirect_uris": {p: _redirect_uri(self.port, p) for p in REDIRECT_PLATFORMS},
                 "da_kiem_duyet": {p: self.store.get_setting(f"da_kiem_duyet_{p}") == "1"
                                   for p in KIEM_DUYET_PLATFORMS}}
 

@@ -39,6 +39,12 @@ def get_account(store: Store, account_id: int) -> Account | None:
     return _acc(r) if r else None
 
 
+def find_account(store: Store, platform: str, remote_id: str) -> Account | None:
+    r = store._conn.execute("SELECT * FROM accounts WHERE platform=? AND remote_id=?",
+                            (platform, remote_id)).fetchone()
+    return _acc(r) if r else None
+
+
 def upsert_account(store: Store, platform: str, remote_id: str, name: str,
                    token_expires_at: float | None = None) -> Account:
     """Nối lại cùng tài khoản thì giữ id, auto_post; đặt lại trạng thái ok."""
@@ -63,6 +69,11 @@ def set_status(store: Store, account_id: int, status: str) -> None:
         raise ValueError(f"Trạng thái tài khoản không hợp lệ: {status}")
     with store._conn:
         store._conn.execute("UPDATE accounts SET status=? WHERE id=?", (status, account_id))
+
+
+def set_token_expires_at(store: Store, account_id: int, value: float | None) -> None:
+    with store._conn:
+        store._conn.execute("UPDATE accounts SET token_expires_at=? WHERE id=?", (value, account_id))
 
 
 def delete_account(store: Store, account_id: int) -> None:
