@@ -50,3 +50,38 @@ def test_compose_prompt_order():
     idx = [p.index(x) for x in order]
     assert idx == sorted(idx)
     assert "Truyện đã làm" not in compose_prompt("P", "YC")
+
+
+def test_save_context_retries_windows_permission_error(tmp_path, monkeypatch):
+    """Windows: os.replace lỗi PermissionError khi luồng khác đang đọc _ngu_canh.json."""
+    from congty import engine_parts
+    real = engine_parts.os.replace
+    calls = {"n": 0}
+
+    def flaky(a, b):
+        calls["n"] += 1
+        if calls["n"] <= 2:
+            raise PermissionError(13, "đang bị đọc")
+        return real(a, b)
+    monkeypatch.setattr(engine_parts.os, "replace", flaky)
+    monkeypatch.setattr(engine_parts.time, "sleep", lambda s: None)
+    ctx = load_context(tmp_path)
+    ctx["title"] = "Ma"
+    save_context(tmp_path, ctx)
+    assert calls["n"] == 3 and load_context(tmp_path)["title"] == "Ma"
+
+
+def test_save_context_gives_up_after_10_tries(tmp_path, monkeypatch):
+    import pytest
+    from congty import engine_parts
+    calls = {"n": 0}
+    sleeps = []
+
+    def always(a, b):
+        calls["n"] += 1
+        raise PermissionError(13, "khóa mãi")
+    monkeypatch.setattr(engine_parts.os, "replace", always)
+    monkeypatch.setattr(engine_parts.time, "sleep", sleeps.append)
+    with pytest.raises(PermissionError):
+        save_context(tmp_path, load_context(tmp_path))
+    assert calls["n"] == 10 and sleeps and all(s == 0.05 for s in sleeps)

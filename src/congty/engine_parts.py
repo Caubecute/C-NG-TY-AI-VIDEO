@@ -4,11 +4,14 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 
 CONTEXT_FILE = "_ngu_canh.json"
+REPLACE_TRIES = 10
+REPLACE_PAUSE = 0.05  # giây
 MISSING_PARTS = "Thiếu các phần ## Phần N"
 
 
@@ -49,7 +52,16 @@ def save_context(folder: Path, ctx: dict) -> None:
     path = folder / CONTEXT_FILE
     tmp = folder / (CONTEXT_FILE + ".tmp")
     tmp.write_text(json.dumps(ctx, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(tmp, path)
+    # Windows: thay tệp đang được luồng khác (bảng điều khiển) đọc sẽ lỗi PermissionError
+    # trong chốc lát → thử lại vài lần rồi mới báo lỗi.
+    for attempt in range(REPLACE_TRIES):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if attempt == REPLACE_TRIES - 1:
+                raise
+            time.sleep(REPLACE_PAUSE)
 
 
 def reset_context(ctx: dict) -> None:
