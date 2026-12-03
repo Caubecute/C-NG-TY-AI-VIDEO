@@ -39,7 +39,6 @@ class Engine:
         self.store = store
         self.runner = runner
         self.clock = clock
-        self._quiet_wait = False
 
     # ------------------------------------------------------------ public API
     def start(self, request: str, mode: str, scheduled: bool = False) -> int:
@@ -58,7 +57,6 @@ class Engine:
         p = self.store.get_project(pid)
         if p.status not in ("running", "waiting_quota"):
             return p.status
-        self._quiet_wait = p.status == "waiting_quota"
         try:
             while self._run_pipeline(pid):
                 pass
@@ -170,6 +168,8 @@ class Engine:
             self._fail(p.id, f"Bước {step.id} lỗi: {e}")
         if not result.ok:
             self._fail(p.id, f"Bước {step.id} lỗi: {result.error}")
+        ctx["last_stall"] = None  # đã tiến thêm một bước
+        save_context(folder, ctx)
         self.store.record_step(p.id, step.id, "accepted", 1, None, None, None)
         self._log(p.id, "engine", f"Bước {step.id} xong")
 
@@ -185,12 +185,14 @@ class Engine:
             output = _read(out_path)  # thợ đã làm xong, chỉ cần trưởng nhóm duyệt lại
         else:
             output, wid = self._run_department(p, step, dept, ctx, status)
+            ctx["last_stall"] = None  # thợ đã nộp bài: lần chờ sau là lần chờ mới
             out_path.write_text(output, encoding="utf-8")
             self.store.record_step(p.id, step.id, "reviewing", self._attempt(ctx, step), wid,
                                    str(out_path), None)
             self._log(p.id, "engine", f"{dept.name} nộp bài ({wid})", worker_id=wid)
 
         verdict = self._review(p, dept, ctx, output)
+        ctx["last_stall"] = None  # trưởng nhóm đã duyệt: lần chờ sau là lần chờ mới
         if verdict.verdict == "accept":
             problem = self._after_accept(p.id, dept, ctx, verdict)
             if problem:
@@ -222,13 +224,12 @@ class Engine:
             if not cand:
                 if all(w in failed for w in dept.workers):
                     self._fail(p.id, f"{dept.name}: tất cả thợ đều lỗi")
-                self._wait_quota(p, "phòng " + _short_name(dept.name), dept.workers)
+                self._wait_quota(p, ctx, "phòng " + _short_name(dept.name), dept.workers)
             wid = cand[0]
             tried.add(wid)
             worker = self.workers[wid]
             r = self._call(p.id, worker, prompt, folder)
             if r.ok and r.output.strip():
-                self._quiet_wait = False  # đã chạy tiếp được: lần chờ sau phải báo lại
                 return r.output, wid
             if r.limit_until is not None:
                 self._log(p.id, "quota", f"{worker.label} hết hạn mức tới {r.limit_until:%H:%M},"
@@ -241,7 +242,7 @@ class Engine:
     def _review(self, p: Project, dept: Department, ctx: dict, output: str) -> Verdict:
         leader = self.workers[self.company.leader]
         if not self._available(leader.id, p):
-            self._wait_quota(p, "trưởng nhóm", [leader.id])
+            self._wait_quota(p, ctx, "trưởng nhóm", [leader.id])
         history = list(ctx["history"].get(dept.id, []))
         prompt = build_review_prompt(self.company, dept, p.request, output,
                                      len(history) + 1, history)
@@ -254,7 +255,7 @@ class Engine:
             if res.limit_until is not None:
                 self._log(p.id, "quota", f"Trưởng nhóm hết hạn mức tới {res.limit_until:%H:%M}",
                           worker_id=leader.id)
-                self._wait_quota(p, "trưởng nhóm", [leader.id])
+                self._wait_quota(p, ctx, "trưởng nhóm", [leader.id])
             self._fail(p.id, f"Trưởng nhóm lỗi: {res.error}")
         word = "duyệt" if res.verdict == "accept" else "trả về"
         self._log(p.id, "leader", f"Trưởng nhóm {word} {dept.name}: {res.feedback}",
@@ -398,7 +399,8 @@ class Engine:
             self.store.save_worker_state(ws)
         return result
 
-    def _wait_quota(self, p: Project, label: str, wids: list[str]) -> None:
+    def _wait_quota(self, p: Project, ctx: dict, label: str, wids: list[str]) -> None:
+        """Dừng ở waiting_quota. Mỗi lần chờ mới (khác phòng/giờ mở) chỉ ghi nhật ký và toast một lần."""
         now_ts = self.clock().timestamp()
         candidates = []
         for wid in wids:
@@ -411,8 +413,11 @@ class Engine:
                     candidates.append(min(recent) + WINDOW_5H)
         reopen = datetime.fromtimestamp(min(candidates)) if candidates else self.clock()
         self.store.set_project(p.id, status="waiting_quota")
-        self._log(p.id, "quota", f"Hết hạn mức: {label} đang chờ, mở lại lúc {reopen:%H:%M}",
-                  toast=not self._quiet_wait)
+        message = f"Hết hạn mức: {label} đang chờ, mở lại lúc {reopen:%H:%M}"
+        if ctx.get("last_stall") != message:
+            ctx["last_stall"] = message
+            save_context(Path(p.folder), ctx)
+            self._log(p.id, "quota", message, toast=True)
         raise _Stop("waiting_quota")
 
     # ------------------------------------------------------------ tiện ích

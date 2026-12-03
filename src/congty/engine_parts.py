@@ -22,6 +22,7 @@ def _default_context() -> dict:
         "returns": {},             # step_id -> số lần trưởng nhóm trả về
         "excluded": [],            # ý tưởng không dùng lại (đổi ý tưởng khi chạy theo lịch)
         "pending": None,           # {"step": id, "kind": "gate" | "escalation"}
+        "last_stall": None,        # thông báo hết hạn mức gần nhất (để không toast lặp lại)
     }
 
 

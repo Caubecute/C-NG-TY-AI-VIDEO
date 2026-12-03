@@ -433,3 +433,52 @@ def test_stale_busy_flag_of_same_project_is_ignored_other_project_skips(env):
     assert env.engine.advance(pid) == "done"
     assert env.runner.dept_workers("y_tuong") == ["chatgpt1"]
     assert env.runner.dept_workers("tao_noi_dung") == ["chatgpt1"]  # gemini1 bận dự án khác
+
+
+def test_each_new_quota_stall_toasts_once(env):
+    t = env.clock.t
+    env.runner.overrides[("claude1", "leader:content")] = [
+        RunResult(False, "usage limit", t + timedelta(hours=1), "hết hạn mức", 0.1)]
+    pid = env.engine.start("Truyện ma", "auto")
+    assert env.engine.advance(pid) == "waiting_quota"
+
+    def stalls():
+        return [ev for ev in env.store.events(500) if ev.message.startswith("Hết hạn mức")]
+
+    assert len(stalls()) == 1 and len(env.toasts) == 1
+    # vẫn bị chặn: kiểm tra lại hai lần không ghi thêm sự kiện, không toast thêm
+    env.clock.t = t + timedelta(minutes=20)
+    env.engine.resume_all()
+    env.engine.resume_all()
+    assert len(stalls()) == 1 and len(env.toasts) == 1
+    # hết chặn: trưởng nhóm duyệt content, rồi cả hai thợ tạo nội dung hết hạn mức
+    t2 = t + timedelta(hours=2)
+    env.clock.t = t2
+    for w in ("gemini1", "chatgpt1"):
+        env.runner.overrides[(w, "tao_noi_dung")] = [
+            RunResult(False, "usage limit", t2 + timedelta(hours=1), "hết hạn mức", 0.1)]
+    env.engine.resume_all()
+    assert env.store.get_project(pid).status == "waiting_quota"
+    assert "Hết hạn mức: phòng Tạo nội dung đang chờ, mở lại lúc 13:00" in env.toasts
+    assert len(stalls()) == 2 and len(env.toasts) == 2
+    env.engine.resume_all()
+    assert len(stalls()) == 2 and len(env.toasts) == 2
+    env.clock.t = t2 + timedelta(hours=2)
+    env.engine.resume_all()
+    assert env.store.get_project(pid).status == "done"
+
+
+def test_same_stall_text_after_progress_toasts_again(env):
+    t = env.clock.t  # 10:00
+    noon = t.replace(hour=12)
+    env.runner.overrides[("claude1", "leader:content")] = [
+        RunResult(False, "usage limit", noon, "hết hạn mức", 0.1)]
+    env.runner.overrides[("claude1", "leader:tao_noi_dung")] = [
+        RunResult(False, "usage limit", noon + timedelta(days=1), "hết hạn mức", 0.1)]
+    pid = env.engine.start("Truyện ma", "auto")
+    assert env.engine.advance(pid) == "waiting_quota"
+    env.clock.t = noon + timedelta(minutes=30)
+    env.engine.resume_all()  # content được duyệt, rồi trưởng nhóm lại hết hạn mức tới 12:00 mai
+    assert env.store.get_project(pid).status == "waiting_quota"
+    msg = "Hết hạn mức: trưởng nhóm đang chờ, mở lại lúc 12:00"
+    assert env.toasts == [msg, msg]
