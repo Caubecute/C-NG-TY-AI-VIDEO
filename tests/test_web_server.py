@@ -201,3 +201,27 @@ def test_tep_security_headers(srv):
     assert h["X-Content-Type-Options"] == "nosniff"
     h = req(srv, "GET", f"/tep/{pid}/a.bin", headers={"Range": "bytes=0-9"})[1]
     assert h["Content-Security-Policy"] == "sandbox"
+
+
+def test_stalled_download_is_silent_disconnect(env):
+    """Trình duyệt tạm dừng video (không đọc nữa) → hết thời gian ghi: không ghi lỗi đỏ."""
+    import socket
+    import time
+    wake = threading.Event()
+    server = make_server(env.company, env.workers, env.store.db_path, wake, port=0,
+                         clock=env.clock)
+    server.RequestHandlerClass.timeout = 1
+    start_in_thread(server)
+    port = server.server_address[1]
+    try:
+        pid, _ = make_project_with_file(env, "v.mp4", b"x" * (50 * 1024 * 1024))
+        s = socket.create_connection(("127.0.0.1", port))
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+        s.sendall(f"GET /tep/{pid}/v.mp4 HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n".encode())
+        time.sleep(3)
+        s.close()
+        time.sleep(0.5)
+        assert [e.message for e in env.store.events(20) if e.kind == "error"] == []
+    finally:
+        server.shutdown()
+        server.server_close()

@@ -21,6 +21,8 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 CHUNK = 64 * 1024
 BAD_DATA = "Dữ liệu gửi lên không hợp lệ"
 MAX_BODY = 1024 * 1024
+# khách ngắt/treo kết nối: không phải lỗi của máy chủ
+_CLIENT_GONE = (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError)
 
 _TYPES = {".mp4": "video/mp4", ".md": "text/plain; charset=utf-8",
           ".txt": "text/plain; charset=utf-8", ".json": "application/json; charset=utf-8",
@@ -129,8 +131,8 @@ def make_server(company, workers, db_path: Path, wake: threading.Event,
                     self._err(exc.status, str(exc))
                 except _BadRequest:
                     self._err(400, BAD_DATA)
-                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
-                    pass
+                except _CLIENT_GONE:
+                    self.close_connection = True  # khách đã đi/treo: im lặng, không gửi 500
                 except Exception as exc:  # không bao giờ lộ traceback ra ngoài
                     try:
                         if store is not None:
@@ -246,7 +248,13 @@ def make_server(company, workers, db_path: Path, wake: threading.Event,
                     chunk = f.read(min(CHUNK, left))
                     if not chunk:
                         break
-                    self.wfile.write(chunk)
+                    try:
+                        self.wfile.write(chunk)
+                    except OSError:
+                        # trình duyệt tạm dừng/đóng video giữa chừng (kể cả hết thời gian ghi):
+                        # phản hồi đã gửi dở nên chỉ đóng kết nối, không ghi lỗi
+                        self.close_connection = True
+                        return
                     left -= len(chunk)
 
         # ------------------------------------------------------------ POST
