@@ -29,8 +29,16 @@ class ToolPlugin(Protocol):
 
 
 _REGISTRY: dict[str, ToolPlugin] = {}
-# Factories for built-in plugins; the video plugin is appended in Task 9.
-_BUILTIN_FACTORIES: list[Callable[[], ToolPlugin]] = []
+# Factories for built-in plugins.
+
+
+def _video_factory() -> ToolPlugin:
+    from congty.plugins.video.plugin import VideoPlugin  # lazy: avoid circular import
+
+    return VideoPlugin()
+
+
+_BUILTIN_FACTORIES: list[Callable[[], ToolPlugin]] = [_video_factory]
 
 
 def register(plugin: ToolPlugin) -> None:
