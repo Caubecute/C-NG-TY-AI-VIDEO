@@ -301,6 +301,8 @@ def test_tai_khoan_routes(srv_tk):
     st, d = jreq(e, "GET", "/api/tai-khoan")
     assert st == 200 and d["accounts"] == []
     assert d["redirect_uris"]["youtube"] == f"http://127.0.0.1:{e.port}/oauth/youtube/callback"
+    assert d["redirect_uris"]["facebook"] == f"http://localhost:{e.port}/oauth/facebook/callback"
+    assert d["redirect_uris"]["instagram"] == f"http://localhost:{e.port}/oauth/instagram/callback"
     secret = "TOP-SECRET-VALUE-XYZ"
     st, r = jreq(e, "POST", "/api/tai-khoan/ung-dung",
                  {"nen_tang": "meta", "client_id": "1234567890123", "client_secret": secret})

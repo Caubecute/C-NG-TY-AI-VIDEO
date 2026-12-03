@@ -566,7 +566,8 @@ def test_accounts_page(ui):
     sync_api.expect(yt_card.locator(".dia-chi-uri")).to_have_text(base + "youtube/callback")
     sync_api.expect(tt_card.locator(".dia-chi-uri")).to_have_text(base + "tiktok/callback")
     assert meta_card.locator(".dia-chi-uri").all_inner_texts() == [
-        base + "facebook/callback", base + "instagram/callback"]
+        f"http://localhost:{ui.port}/oauth/facebook/callback",
+        f"http://localhost:{ui.port}/oauth/instagram/callback"]  # Meta: localhost
     sync_api.expect(yt_card.locator(".ung-dung-tt")).to_contain_text("1234….com")
     sync_api.expect(tt_card.locator(".ung-dung-tt")).to_contain_text("Chưa nhập")
     html = page.content()

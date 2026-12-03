@@ -510,6 +510,8 @@ def test_web_facebook_choose_form(web):
     pid = re.search(r'name="pending_id" value="([^"]+)"', b).group(1)
     assert 'name="remote_id" value="P1"' in b and "Trang Truyện Ma" in b
     assert "PAGE-TOKEN" not in b and "EAA" not in b
+    [auth] = web.fake.find("facebook", "GET", "/auth")  # Meta: localhost, không phải 127.0.0.1
+    assert auth.query["redirect_uri"] == f"http://localhost:{web.port}/oauth/facebook/callback"
     origin = {"Origin": f"http://127.0.0.1:{web.port}"}
     form = {"Content-Type": "application/x-www-form-urlencoded", **origin}
     # JSON không được nhận ở /oauth/chon; form không được nhận ở /api/*
@@ -629,3 +631,14 @@ def test_web_platform_error_advice_depends_on_permanence(web, status, permanent)
     assert ("thử lại sau ít phút" in b) is (not permanent)
     if permanent:
         assert "Thêm tài khoản" in b
+
+
+def test_web_meta_callback_accepts_localhost_host(web):
+    st, h, _ = wreq(web, "GET", "/oauth/instagram/bat-dau")
+    assert st == 302
+    q = follow_auth(h["location"])
+    assert web.fake.find("instagram", "GET", "/auth")[0].query["redirect_uri"] == \
+        f"http://localhost:{web.port}/oauth/instagram/callback"
+    st, _, _ = wreq(web, "GET", f"/oauth/instagram/callback?{urlencode(q)}",
+                    headers={"Host": f"localhost:{web.port}"})
+    assert st == 200

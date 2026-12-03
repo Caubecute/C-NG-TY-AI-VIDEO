@@ -30,8 +30,10 @@ def test_tai_khoan_empty(act):
     assert set(r["apps"]) == {"youtube", "tiktok", "meta"}
     assert all(not a["configured"] for a in r["apps"].values())
     assert r["accounts"] == []
-    assert r["redirect_uris"] == {p: f"http://127.0.0.1:9123/oauth/{p}/callback"
-                                  for p in ("youtube", "tiktok", "facebook", "instagram")}
+    assert r["redirect_uris"] == {
+        p: f"http://{'localhost' if p in ('facebook', 'instagram') else '127.0.0.1'}"
+           f":9123/oauth/{p}/callback"
+        for p in ("youtube", "tiktok", "facebook", "instagram")}
     assert r["da_kiem_duyet"] == {"youtube": False, "tiktok": False}
 
 

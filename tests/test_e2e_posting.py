@@ -5,6 +5,7 @@ import json
 import shutil
 import subprocess
 import sys
+import threading
 from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -140,7 +141,7 @@ def test_e2e_posting(tmp_path, monkeypatch):
     secrets_path = tmp_path / "home" / ".config" / "congty" / "secrets.json"
     company = load_company(cdir, workers_yaml)
     server = make_server(company, load_workers(workers_yaml), cdir / "congty.db",
-                         __import__("threading").Event(), port=0, clock=clock,
+                         threading.Event(), port=0, clock=clock,
                          secrets_path=secrets_path)
     start_in_thread(server)
     port = server.server_address[1]

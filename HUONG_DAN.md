@@ -202,8 +202,10 @@ Mỗi nền tảng có một khung. Trong khung có: ô **Client ID** và **Clie
 
 - YouTube: `http://127.0.0.1:8765/oauth/youtube/callback`
 - TikTok: `http://127.0.0.1:8765/oauth/tiktok/callback`
-- Facebook: `http://127.0.0.1:8765/oauth/facebook/callback`
-- Instagram: `http://127.0.0.1:8765/oauth/instagram/callback`
+- Facebook: `http://localhost:8765/oauth/facebook/callback`
+- Instagram: `http://localhost:8765/oauth/instagram/callback`
+
+Chú ý: hai địa chỉ của Meta (Facebook, Instagram) dùng `localhost`, còn YouTube và TikTok dùng `127.0.0.1`. Đây là cố ý: Meta chỉ cho phép địa chỉ `http://` khi nó là `localhost` (và ứng dụng ở chế độ Development). Cứ chép đúng từng ký tự như trang Tài khoản hiện.
 
 Số `8765` là cổng mặc định. **Hãy dùng đúng địa chỉ trang Tài khoản đang hiện** (nếu bạn chạy với `--cong` khác thì số khác), bấm **Chép** rồi dán, đừng gõ tay. Nếu sau này đổi cổng thì phải cập nhật lại địa chỉ ở trang nhà phát triển (trừ ứng dụng Google kiểu Desktop, xem dưới).
 
@@ -223,6 +225,8 @@ Về địa chỉ chuyển hướng: với kiểu **Desktop app**, Google tự c
 
 **Quan trọng, đăng nhập lại mỗi 7 ngày:** khi ứng dụng Google còn ở trạng thái **Testing**, Google tự hủy quyền truy cập sau **7 ngày**, bạn sẽ phải bấm **Đăng nhập lại** mỗi tuần. Để hết phiền: vào **OAuth consent screen → Publishing status → Publish app** (chuyển sang **In production**). Dùng riêng một mình vẫn được, **không cần nộp Google duyệt** và bạn vẫn là người dùng duy nhất; chỉ có màn hình cảnh báo "chưa xác minh" như trên mỗi lần đăng nhập. Làm bước này **trước** khi bấm **Thêm tài khoản** thì khỏi phải đăng nhập lại.
 
+**Vì sao video YouTube chỉ mình bạn xem được, và cách mở công khai**: các dự án Google Cloud tạo từ 28/07/2020 mà **chưa qua kiểm tra của YouTube** thì mọi video tải lên bằng API đều bị khóa ở chế độ **Riêng tư (private)**, kể cả khi ứng dụng đã Publish. Muốn đăng công khai, nộp **YouTube API Services - Audit and Quota Extension Form** (tìm bằng từ khóa đó trên trang YouTube Data API, mục "Compliance Audits"): khai dự án Google Cloud của bạn, mô tả cách dùng (đăng video truyện của chính bạn lên kênh của chính bạn), rồi chờ YouTube trả lời (vài ngày đến vài tuần; có thể bị hỏi thêm). **Chỉ khi Google xác nhận đã duyệt** mới vào trang **Tài khoản**, khung YouTube, bật công tắc **Ứng dụng đã qua kiểm duyệt**; từ lúc đó video mới được đăng công khai. Bật sớm thì YouTube vẫn khóa video ở chế độ riêng tư, chỉ thêm rối. Trong lúc chờ, bạn vẫn có thể vào YouTube Studio đổi từng video sang Công khai bằng tay.
+
 ### 10.2. TikTok (TikTok for Developers)
 
 1. Vào https://developers.tiktok.com/ , đăng nhập bằng tài khoản TikTok, bấm **Manage apps → Connect an app** (tạo app), điền tên, mô tả, danh mục, đường dẫn Điều khoản/Quyền riêng tư (có thể dùng trang giới thiệu của bạn).
@@ -239,8 +243,8 @@ Hai nền tảng dùng **chung một ứng dụng Meta** và chung một khung t
 
 1. Vào https://developers.facebook.com/ , đăng nhập bằng tài khoản Facebook **quản trị Trang** cần đăng, đăng ký làm nhà phát triển, rồi **Create app**. Chọn loại **Business** (hoặc mục tiêu tương đương "Other / Business") và thêm sản phẩm **Facebook Login**.
 2. **Facebook Login → Settings → Valid OAuth Redirect URIs**: dán **cả hai** địa chỉ (Facebook và Instagram) từ trang Tài khoản:
-   `http://127.0.0.1:8765/oauth/facebook/callback` và `http://127.0.0.1:8765/oauth/instagram/callback`
-3. **Giữ ứng dụng ở chế độ Development** (công tắc chế độ ở thanh trên cùng của trang app; **đừng** chuyển sang Live). Ở chế độ này địa chỉ `http://` trên máy bạn dùng được và bạn (quản trị viên của app) dùng đủ quyền mà **không cần Meta duyệt (App Review)**. Chuyển Live sẽ đòi duyệt app và địa chỉ `https://`.
+   `http://localhost:8765/oauth/facebook/callback` và `http://localhost:8765/oauth/instagram/callback`
+3. **Giữ ứng dụng ở chế độ Development** (công tắc chế độ ở thanh trên cùng của trang app; **đừng** chuyển sang Live). Ở chế độ này địa chỉ `http://` trên máy bạn dùng được và bạn (quản trị viên của app) dùng đủ quyền mà **không cần Meta duyệt (App Review)**. Chuyển Live sẽ đòi duyệt app và địa chỉ `https://`. Nếu Meta vẫn báo địa chỉ chuyển hướng không hợp lệ ("URL blocked" / "redirect_uri isn't an allowed URL"): kiểm tra ứng dụng đang ở **Development**, tài khoản bạn đang đăng nhập là quản trị viên/nhà phát triển của app, và địa chỉ trong **Valid OAuth Redirect URIs** khớp **từng ký tự** với trang Tài khoản (đúng `localhost`, đúng cổng, không có dấu `/` thừa).
 4. **App settings → Basic**: chép **App ID** và **App Secret** dán vào khung "Ứng dụng Meta" trên trang Tài khoản, bấm **Lưu**.
 5. Bấm **Thêm Trang Facebook**, đăng nhập, cho phép các quyền được hỏi (chương trình xin: `pages_show_list`, `pages_read_engagement`, `pages_manage_posts`, `publish_video`; thêm `instagram_basic`, `instagram_content_publish` cho Instagram). Chọn đúng Trang ở trang "Chọn Trang Facebook" rồi bấm **Lưu**.
 6. Instagram: tài khoản Instagram phải là loại **Chuyên nghiệp (Professional: Creator hoặc Business)** và đã **liên kết với Trang Facebook** ở bước 5 (trên Instagram: Cài đặt → Loại tài khoản; trên Trang Facebook: Cài đặt → Tài khoản được liên kết). Sau đó bấm **Thêm tài khoản Instagram**.
@@ -249,7 +253,7 @@ Hai nền tảng dùng **chung một ứng dụng Meta** và chung một khung t
 
 - Facebook: video **ngắn** (phần) đăng thành **Reels** của Trang, nhưng Reels chỉ cho **Trang**, không cho trang cá nhân, và tối đa **90 giây**. Phần dài hơn 90 giây đăng thành **video thường trên Trang** (hiện ở bảng điều khiển là "Video trên Trang").
 - Instagram: Reels tối đa 15 phút; video dài hơn thì bị đánh dấu lỗi vĩnh viễn kèm lý do.
-- Quyền truy cập Meta chỉ sống khoảng **60 ngày**. Còn dưới 7 ngày thì tài khoản hiện **Còn N ngày** kèm thông báo, hết hạn thì **Cần đăng nhập lại** (xem mục 12).
+- Quyền truy cập Meta chỉ sống khoảng **60 ngày**. Khi còn nhiều hơn 7 ngày tài khoản hiện "Đang hoạt động · còn N ngày"; còn 7 ngày trở xuống thì hiện **Còn N ngày** (hoặc **Hết hạn trong hôm nay**) kèm thông báo, hết hạn thì **Cần đăng nhập lại** (xem mục 12).
 
 ## 11. Đăng bài
 
@@ -259,7 +263,7 @@ Thanh trên cùng có bốn trang: **Tổng quan**, **Đăng bài**, **Tài kho�
 
 ![Trang Đăng bài](docs/screenshots/dang-bai.png)
 
-- Mỗi tài khoản đã thêm hiện ở trang **Tài khoản** kèm trạng thái ("Đang hoạt động", "Còn N ngày", "Cần đăng nhập lại"), công tắc **Tự đăng** và nút **Gỡ** (bấm lần nữa để xác nhận gỡ).
+- Mỗi tài khoản đã thêm hiện ở trang **Tài khoản** kèm trạng thái ("Đang hoạt động", "Đang hoạt động · còn N ngày" cho Meta, "Còn N ngày" hoặc "Hết hạn trong hôm nay" khi sắp hết hạn, "Cần đăng nhập lại"), công tắc **Tự đăng** và nút **Gỡ** (bấm lần nữa để xác nhận gỡ).
 - Bật **Tự đăng** cho tài khoản nào thì **mỗi dự án vừa xong** sẽ tự xếp bài lên tài khoản đó. Tài khoản đang "Cần đăng nhập lại" thì bị bỏ qua (xem mục 12). `phuc-vu` (hoặc bảng điều khiển đang chạy) phải đang bật thì bài mới được đăng.
 - Muốn đăng thủ công một dự án: bấm **Chi tiết** ở dòng dự án, cuối ngăn chi tiết có mục **ĐĂNG**: tick các tài khoản rồi bấm **Đăng**. Bài của dự án hiện ngay bên dưới.
 - Bài nào lên đâu: `ban_dai.mp4` đăng lên **YouTube** (video dài); mỗi `phan_XX.mp4` đăng lên **YouTube Shorts**, **TikTok**, **Facebook Reels** (Trang) và **Instagram Reels**, theo các tài khoản bạn đã thêm.
@@ -275,7 +279,7 @@ Video TikTok đăng ở chế độ riêng tư thường **không có liên kế
 
 **"Cần đăng nhập lại"** (chấm đỏ ở trang Tài khoản, kèm thông báo): quyền truy cập đã hết hạn hoặc bị thu hồi. Bấm **Đăng nhập lại** cạnh tài khoản (hoặc nút thêm tài khoản của nền tảng đó), đăng nhập và đồng ý. Bài của tài khoản này vẫn **giữ ở trạng thái Chờ** và sẽ đăng sau khi đăng nhập lại, không mất gì.
 
-**"Còn N ngày"** (màu cam): chỉ có ở Meta (Facebook/Instagram), cho biết quyền truy cập sắp hết hạn trong N ngày. Bấm **Đăng nhập lại** cho sớm, không cần đợi hết hạn. Với YouTube, nếu mỗi tuần đều phải đăng nhập lại thì ứng dụng Google còn ở chế độ Testing, xem 10.1.
+**"Còn N ngày"** hoặc **"Hết hạn trong hôm nay"** (màu cam): chỉ có ở Meta (Facebook/Instagram), cho biết quyền truy cập sắp hết hạn trong N ngày. Bấm **Đăng nhập lại** cho sớm, không cần đợi hết hạn. Với YouTube, nếu mỗi tuần đều phải đăng nhập lại thì ứng dụng Google còn ở chế độ Testing, xem 10.1.
 
 **"Không rõ đã đăng xong chưa — kiểm tra trên nền tảng rồi bấm Thử lại hoặc Đánh dấu đã đăng"**: chương trình bị tắt hoặc lỗi giữa lúc đang tải một video, nên không biết bài đã lên chưa (và chương trình **không tự đăng lại** để tránh đăng trùng). Làm như sau:
 

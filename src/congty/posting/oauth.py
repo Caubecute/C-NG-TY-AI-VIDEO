@@ -58,7 +58,9 @@ class OAuthError(Exception):
 
 
 def redirect_uri(port: int, platform: str) -> str:
-    return f"http://127.0.0.1:{port}/oauth/{platform}/callback"
+    # Meta chỉ cho phép http ở địa chỉ "localhost" (chế độ Development); Google/TikTok dùng 127.0.0.1
+    host = "localhost" if platform in ("facebook", "instagram") else "127.0.0.1"
+    return f"http://{host}:{port}/oauth/{platform}/callback"
 
 
 def pkce_challenge(verifier: str, kind: str) -> str:
