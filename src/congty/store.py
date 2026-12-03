@@ -66,6 +66,15 @@ CREATE TABLE IF NOT EXISTS accounts (
   name TEXT NOT NULL DEFAULT '', auto_post INTEGER NOT NULL DEFAULT 0,
   status TEXT NOT NULL DEFAULT 'ok', token_expires_at REAL, created_at REAL NOT NULL,
   UNIQUE(platform, remote_id));
+CREATE TABLE IF NOT EXISTS posts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER NOT NULL,
+  account_id INTEGER NOT NULL, platform TEXT NOT NULL, kind TEXT NOT NULL,
+  file TEXT NOT NULL, title TEXT NOT NULL DEFAULT '', caption TEXT NOT NULL DEFAULT '',
+  scheduled_at REAL NOT NULL, status TEXT NOT NULL DEFAULT 'cho',
+  attempts INTEGER NOT NULL DEFAULT 0, next_try_at REAL, remote_id TEXT, url TEXT, error TEXT,
+  created_at REAL NOT NULL,
+  UNIQUE(project_id, account_id, file));
+CREATE INDEX IF NOT EXISTS posts_status ON posts(status, scheduled_at);
 """
 
 _PROJECT_COLS = [f.name for f in fields(Project)]

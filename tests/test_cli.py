@@ -448,3 +448,16 @@ def test_windows_server_does_not_reuse_address(cenv, monkeypatch):
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_cli_done_project_is_queued_for_auto_post_accounts(cenv, capsys):
+    from congty.posting import accounts as acc
+    from congty.posting.outbox import list_posts
+
+    with Store(cenv / "congty.db") as store:
+        a = acc.upsert_account(store, "youtube", "UC1", "Kênh")
+        acc.set_auto_post(store, a.id, True)
+    assert run(cenv, "giao", "truyện ma", "--che-do", "auto") == 0
+    assert "done" in capsys.readouterr().out
+    with Store(cenv / "congty.db") as store:
+        assert [(p.account_id, p.file) for p in list_posts(store)] == [(a.id, "video/ban_dai.mp4")]

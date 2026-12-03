@@ -9,6 +9,7 @@ from pathlib import Path
 from .engine import MODES, Engine
 from .engine_parts import parse_ideas, read_parts
 from .posting import accounts as _acc
+from .posting import outbox as _outbox
 from .posting.oauth import redirect_uri as _redirect_uri
 from .secrets_store import SecretsStore
 from .util import now as _now
@@ -258,3 +259,97 @@ class Actions:
         with self._lock:
             self.store.set_setting(f"da_kiem_duyet_{platform}", "1" if value else "0")
         return self.tai_khoan()
+
+    # ------------------------------------------------------------ đăng bài
+    def _post_dict(self, p: _outbox.Post) -> dict:
+        a = _acc.get_account(self.store, p.account_id)
+        try:
+            proj = self.store.get_project(p.project_id)
+            ptitle = proj.title or proj.request
+        except KeyError:
+            ptitle = None
+        return {"id": p.id, "project_id": p.project_id, "project_title": ptitle,
+                "account_id": p.account_id, "account_name": a.name if a else None,
+                "platform": p.platform, "kind": p.kind, "file": p.file, "title": p.title,
+                "caption": p.caption, "scheduled_at": p.scheduled_at, "status": p.status,
+                "attempts": p.attempts, "next_try_at": p.next_try_at, "url": p.url,
+                "error": p.error, "created_at": p.created_at}
+
+    def _bai(self, post_id: int) -> _outbox.Post:
+        p = _outbox.get_post(self.store, post_id)
+        if p is None:
+            raise ActionError(f"Không tìm thấy bài đăng #{post_id}", 404)
+        return p
+
+    def dang(self, pid: int, account_ids: list[int]) -> dict:
+        if not account_ids:
+            raise ActionError("Chưa chọn tài khoản nào để đăng", 400)
+        with self._lock:
+            p = self._project(pid)
+            if p.status != "done":
+                raise ActionError(f"Dự án #{pid} chưa xong, chưa đăng được", 409)
+            for aid in account_ids:
+                self._account(aid)
+            if not p.folder or not (Path(p.folder) / "video").is_dir():
+                raise ActionError(f"Dự án #{pid} chưa có video", 409)
+            ids = _outbox.enqueue_project(pid, list(dict.fromkeys(account_ids)), self.store,
+                                          self.engine.clock().timestamp(),
+                                          _outbox.spacing_hours(self.store))
+            posts = [self._post_dict(x) for x in _outbox.list_posts(self.store, project_id=pid)]
+        self._wake()
+        return {"ids": ids, "posts": posts}
+
+    def bai_dang(self, status: str | None = None, pid: int | None = None) -> dict:
+        if status is not None and status not in _outbox.STATUSES:
+            raise ActionError(f"Trạng thái không hợp lệ: {status} "
+                              f"(chọn {', '.join(_outbox.STATUSES)})", 400)
+        return {"posts": [self._post_dict(x)
+                          for x in _outbox.list_posts(self.store, status, pid)]}
+
+    def thu_lai_bai(self, post_id: int) -> dict:
+        """Bài lỗi → chờ, đếm lại từ đầu, đăng ngay ở lượt tới (dùng lại chính dòng đó)."""
+        with self._lock:
+            p = self._bai(post_id)
+            if p.status != "loi":
+                raise ActionError(f"Bài #{post_id} không bị lỗi, chỉ thử lại được bài lỗi", 409)
+            now = self.engine.clock().timestamp()
+            with self.store._conn:
+                cur = self.store._conn.execute(
+                    "UPDATE posts SET status='cho', attempts=0, next_try_at=NULL, error=NULL,"
+                    " scheduled_at=MIN(scheduled_at, ?) WHERE id=? AND status='loi'",
+                    (now, post_id))
+            if not cur.rowcount:
+                raise ActionError(f"Bài #{post_id} vừa đổi trạng thái, thử lại sau", 409)
+            out = self._post_dict(self._bai(post_id))
+        self._wake()
+        return {"post": out}
+
+    def danh_dau_da_dang(self, post_id: int, url: str | None = None) -> dict:
+        url = (url or "").strip() or None
+        if url is not None and (not url.lower().startswith(("https://", "http://"))
+                                or len(url) > 2000):
+            raise ActionError("Đường dẫn bài đăng phải bắt đầu bằng https:// hoặc http://", 400)
+        with self._lock:
+            p = self._bai(post_id)
+            if p.status not in ("cho", "loi"):
+                raise ActionError(f"Bài #{post_id} đang tải hoặc đã đăng, không đánh dấu được",
+                                  409)
+            with self.store._conn:
+                cur = self.store._conn.execute(
+                    "UPDATE posts SET status='da_dang', url=COALESCE(?, url), error=NULL,"
+                    " next_try_at=NULL WHERE id=? AND status IN ('cho','loi')", (url, post_id))
+            if not cur.rowcount:
+                raise ActionError(f"Bài #{post_id} vừa đổi trạng thái, thử lại sau", 409)
+            return {"post": self._post_dict(self._bai(post_id))}
+
+    def huy_bai(self, post_id: int) -> dict:
+        with self._lock:
+            p = self._bai(post_id)
+            if p.status not in ("cho", "loi"):
+                raise ActionError(f"Bài #{post_id} đang tải hoặc đã đăng, không hủy được", 409)
+            with self.store._conn:
+                cur = self.store._conn.execute(
+                    "DELETE FROM posts WHERE id=? AND status IN ('cho','loi')", (post_id,))
+            if not cur.rowcount:
+                raise ActionError(f"Bài #{post_id} vừa đổi trạng thái, thử lại sau", 409)
+        return {"ok": True}

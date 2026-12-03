@@ -7,6 +7,9 @@ from datetime import datetime, time as dtime, timedelta
 
 from .config import Schedule
 from .engine import Engine
+from .posting import oauth as _oauth
+from .posting import outbox as _outbox
+from .secrets_store import SecretsStore
 from .store import Store
 
 AUTO_REQUEST = "Tự chọn đề tài"
@@ -89,6 +92,26 @@ def _iteration(engine: Engine, store: Store) -> None:
         engine.advance(pid)
 
 
+def _load_uploaders() -> dict:
+    """Bộ tải lên thật theo nền tảng (Task 6); chưa có thì rỗng (bài giữ chờ)."""
+    try:
+        from .posting.uploaders import REGISTRY  # type: ignore[attr-defined]
+    except ImportError:
+        return {}
+    return dict(REGISTRY)
+
+
+def _post_iteration(engine: Engine, store: Store, secrets: SecretsStore | None,
+                    uploaders: dict) -> None:
+    """Mỗi vòng: cảnh báo token Meta sắp hết hạn, dời bài trễ, đăng bài đến hạn."""
+    if secrets is None:
+        return
+    _oauth.check_expiry(store, secrets)
+    now_ts = engine.clock().timestamp()
+    _outbox.respace_overdue(store, now_ts, _outbox.spacing_hours(store))
+    _outbox.process_due(store, secrets, uploaders, now_ts)
+
+
 WAIT_SLICE = 1.0  # giây
 
 
@@ -115,25 +138,40 @@ def _wait(poll_seconds: float, wake: threading.Event | None, stop: threading.Eve
 
 
 def serve(engine: Engine, store: Store, poll_seconds: int = 60, once: bool = False,
-          wake: threading.Event | None = None, stop: threading.Event | None = None) -> None:
+          wake: threading.Event | None = None, stop: threading.Event | None = None,
+          secrets: SecretsStore | None = None, uploaders: dict | None = None) -> None:
     clear_busy(engine, store)
+    # Chỉ một tiến trình phục vụ (giữ khóa engine): bài còn "đang tải" là của lần trước.
+    _outbox.recover_interrupted(store)
+    _outbox.install_auto_post(engine, store)
+    if secrets is None:
+        try:
+            secrets = SecretsStore()  # cùng đường dẫn mặc định với máy chủ web
+        except ValueError as exc:
+            store.add_event("error", f"Không đăng bài được: {exc}")
+    if uploaders is None:
+        uploaders = _load_uploaders()
     last = _last_run(store)
     today = engine.clock().date()
     # Mốc nền: không chạy bù các giờ đã qua. Khi lịch đang tắt, mọi mốc cũ đều vô nghĩa, nên
     # đặt mốc mới nếu chưa có mốc hôm nay (bật lịch sau đó chỉ tính các giờ còn lại).
     if last is None or (not schedule_enabled(engine.company, store) and last.date() != today):
         store.add_event("schedule", "Bắt đầu phục vụ")
-    last_err: str | None = None
+    last_err: dict[str, str | None] = {"run": None, "post": None}
+    steps = (("run", "Lỗi khi phục vụ", lambda: _iteration(engine, store)),
+             ("post", "Lỗi khi đăng bài",
+              lambda: _post_iteration(engine, store, secrets, uploaders)))
     try:
         while True:
-            try:
-                _iteration(engine, store)
-                last_err = None
-            except Exception as exc:  # noqa: BLE001 - vòng phục vụ không được chết
-                msg = f"Lỗi khi phục vụ: {exc}"
-                if msg != last_err:
-                    store.add_event("error", msg)
-                last_err = msg
+            for key, label, step in steps:  # lỗi phần đăng không chặn dự án và ngược lại
+                try:
+                    step()
+                    last_err[key] = None
+                except Exception as exc:  # noqa: BLE001 - vòng phục vụ không được chết
+                    msg = f"{label}: {exc}"
+                    if msg != last_err[key]:
+                        store.add_event("error", msg)
+                    last_err[key] = msg
             if once or (stop is not None and stop.is_set()):
                 return
             _wait(poll_seconds, wake, stop)

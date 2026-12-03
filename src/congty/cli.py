@@ -16,6 +16,7 @@ from .engine import Engine
 from .lock import EngineLock
 from .plugins import check_environment, load_builtin_plugins
 from .runner import run_worker
+from .posting.outbox import install_auto_post
 from .scheduler import clear_busy, serve
 from .snapshot import STATUS_VI, WAIT_VI, snapshot
 from .store import Store
@@ -165,6 +166,8 @@ def _run_locked(args, runner, clock, serve_stop, company, workers, db, server, w
             if clock is not None:
                 kwargs["clock"] = clock
             engine = Engine(company, workers, store, **kwargs)
+            if locked:  # dự án xong ở lệnh này cũng được xếp hàng tự đăng
+                install_auto_post(engine, store)
             return _dispatch(args, engine, store, locked, server, wake, serve_stop)
     finally:
         lock.release()

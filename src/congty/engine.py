@@ -42,6 +42,8 @@ class Engine:
         self.store = store
         self.runner = runner
         self.clock = clock
+        # gọi khi một dự án vừa xong (vd. xếp hàng tự đăng); vòng phục vụ gắn vào
+        self.on_project_done: Callable[[int], None] | None = None
 
     # ------------------------------------------------------------ public API
     def start(self, request: str, mode: str, scheduled: bool = False) -> int:
@@ -69,6 +71,11 @@ class Engine:
         title = p.title or p.request
         self.store.set_project(pid, status="done")
         self._log(pid, "done", f"Xong: {title}", toast=True)
+        if self.on_project_done is not None:
+            try:
+                self.on_project_done(pid)
+            except Exception as e:  # noqa: BLE001 - lỗi xếp hàng đăng không làm hỏng dự án
+                self._log(pid, "error", f"Không xếp được bài đăng tự động: {e}", toast=True)
         return "done"
 
     def approve(self, pid: int, choice: int | None = None, feedback: str | None = None) -> None:

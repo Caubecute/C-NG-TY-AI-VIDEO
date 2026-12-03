@@ -297,3 +297,82 @@ def test_wait_returns_soon_after_wake_or_stop():
     t0 = time.monotonic()
     scheduler._wait(30, wake, stop)  # dừng (Ctrl+C/stop) cũng thoát trong ~1 s
     assert time.monotonic() - t0 < 1.5
+
+
+# ---------------------------------------------------------------- đăng bài trong vòng phục vụ
+def _posting_setup(tmp_path, now_ts):
+    from congty.posting import accounts as acc
+    from congty.posting.outbox import enqueue_project
+    from congty.secrets_store import SecretsStore
+
+    store = Store(tmp_path / "a.db")
+    secrets = SecretsStore(tmp_path / "sec" / "secrets.json")
+    pid = store.create_project("x", "truyện", "auto", False)
+    folder = tmp_path / "p"
+    (folder / "video").mkdir(parents=True)
+    for n in ("ban_dai", "phan_01", "phan_02"):
+        (folder / "video" / f"{n}.mp4").write_bytes(b"v")
+    store.set_project(pid, folder=str(folder), title="Truyện", status="done")
+    a = acc.upsert_account(store, "youtube", "UC1", "Kênh")
+    secrets.set(acc.token_key(a.id), {"access_token": "AT", "expires_at": now_ts + 86400})
+    ids = enqueue_project(pid, [a.id], store, now_ts - 7 * 3600, 3)  # máy tắt 7 giờ
+    return store, secrets, ids
+
+
+def test_serve_recovers_respaces_and_posts(tmp_path, monkeypatch):
+    from congty.posting import oauth
+    from congty.posting.outbox import RECOVER_MESSAGE, UploadResult, get_post
+
+    now_dt = datetime(2026, 12, 3, 12, 0)
+    now_ts = now_dt.timestamp()
+    store, secrets, (long_id, p1, p2) = _posting_setup(tmp_path, now_ts)
+    store._conn.execute("UPDATE posts SET status='dang_tai' WHERE id=?", (long_id,))
+    store._conn.commit()
+    checks = []
+    monkeypatch.setattr(oauth, "check_expiry", lambda s, sec: checks.append(1))
+    calls = []
+
+    def up(post, account, token, path, settings):
+        calls.append(post.id)
+        return UploadResult("rid", "https://y/1")
+
+    eng = FakeEngine(Schedule(), now_dt, store)
+    serve(eng, store, once=True, secrets=secrets, uploaders={"youtube": up})
+    assert get_post(store, long_id).status == "loi"
+    assert get_post(store, long_id).error == RECOVER_MESSAGE
+    assert calls == [p1]  # bài trễ đầu tiên đăng ngay
+    assert get_post(store, p1).status == "da_dang"
+    assert get_post(store, p2).status == "cho"
+    assert get_post(store, p2).scheduled_at == now_ts + 3 * 3600  # dời lại từ bây giờ
+    assert checks == [1]
+    assert callable(eng.on_project_done)
+    store.close()
+
+
+def test_serve_without_uploaders_keeps_posts_waiting(tmp_path, monkeypatch):
+    import congty.posting.outbox as ob
+    from congty.posting.outbox import get_post
+
+    ob._NO_UPLOADER_LOGGED.clear()
+    now_dt = datetime(2026, 12, 3, 12, 0)
+    store, secrets, ids = _posting_setup(tmp_path, now_dt.timestamp())
+    monkeypatch.setattr("congty.scheduler._load_uploaders", lambda: {})
+    eng = FakeEngine(Schedule(), now_dt, store)
+    serve(eng, store, once=True, secrets=secrets)
+    assert all(get_post(store, i).status == "cho" for i in ids)
+    assert not any(e.kind == "error" for e in store.events(50))
+    assert any("Chưa có bộ tải lên cho YouTube" in e.message for e in store.events(50))
+    store.close()
+
+
+def test_serve_posting_error_does_not_stop_schedule(tmp_path, monkeypatch):
+    store = Store(tmp_path / "a.db")
+    eng = FakeEngine(Schedule(), datetime.now(), store)
+
+    def boom(*a, **k):
+        raise RuntimeError("hỏng đăng")
+    monkeypatch.setattr("congty.posting.outbox.process_due", boom)
+    serve(eng, store, once=True, uploaders={})
+    assert eng.resumed == 1
+    assert any("hỏng đăng" in e.message for e in store.events(10) if e.kind == "error")
+    store.close()

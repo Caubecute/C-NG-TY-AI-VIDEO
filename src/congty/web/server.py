@@ -333,6 +333,14 @@ def make_server(company, workers, db_path: Path, wake: threading.Event,
                 return self._guard(f)
             if path == "/api/tai-khoan":
                 return self._guard(lambda store, engine, actions: self._json(200, actions.tai_khoan()))
+            if path == "/api/bai-dang":
+                def f(store, engine, actions):
+                    q = parse_qs(urlsplit(self.path).query)
+                    status = (q.get("status") or [""])[0] or None
+                    pid_text = (q.get("pid") or [""])[0]
+                    pid = self._pid(pid_text) if pid_text else None
+                    self._json(200, actions.bai_dang(status, pid))
+                return self._guard(f)
             if path.startswith("/api/du-an/"):
                 def f(store, engine, actions):
                     pid = self._pid(path[len("/api/du-an/"):])
@@ -514,7 +522,8 @@ def make_server(company, workers, db_path: Path, wake: threading.Event,
                 return self._oauth_choose()
             routes = {"/api/giao", "/api/duyet", "/api/bo", "/api/thu-lai", "/api/mo",
                       "/api/cai-dat", "/api/tai-khoan/ung-dung", "/api/tai-khoan/go",
-                      "/api/tai-khoan/tu-dong", "/api/tai-khoan/kiem-duyet"}
+                      "/api/tai-khoan/tu-dong", "/api/tai-khoan/kiem-duyet", "/api/dang",
+                      "/api/bai-dang/thu-lai", "/api/bai-dang/da-dang", "/api/bai-dang/huy"}
             if path not in routes:
                 return self._err(404, "Không tìm thấy")
             try:
@@ -547,6 +556,18 @@ def make_server(company, workers, db_path: Path, wake: threading.Event,
                     out = actions.tu_dong(self._int(d, "id"), self._req_bool(d, "bat"))
                 elif path == "/api/tai-khoan/kiem-duyet":
                     out = actions.kiem_duyet(self._req_str(d, "nen_tang"), self._req_bool(d, "bat"))
+                elif path == "/api/dang":
+                    ids = d.get("account_ids")
+                    if not isinstance(ids, list) or any(
+                            isinstance(i, bool) or not isinstance(i, int) for i in ids):
+                        raise _BadRequest()
+                    out = actions.dang(self._int(d, "pid"), ids)
+                elif path == "/api/bai-dang/thu-lai":
+                    out = actions.thu_lai_bai(self._int(d, "id"))
+                elif path == "/api/bai-dang/da-dang":
+                    out = actions.danh_dau_da_dang(self._int(d, "id"), self._opt_str(d, "url"))
+                elif path == "/api/bai-dang/huy":
+                    out = actions.huy_bai(self._int(d, "id"))
                 elif path == "/api/cai-dat":
                     out = actions.cai_dat(
                         self._opt_str(d, "default_mode"),
