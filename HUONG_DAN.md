@@ -141,18 +141,28 @@ Bảng điều khiển là một trang web chạy ngay trên máy bạn, để x
 **Cách mở**
 
 - Chạy `congty --company companies/video_ai bang-dieu-khien`: chương trình tự mở trang trên trình duyệt.
-- Hoặc nếu `phuc-vu` đang chạy sẵn: mở trình duyệt và vào địa chỉ http://127.0.0.1:8765 . (`phuc-vu` cũng in địa chỉ này khi khởi động.)
-- Nếu báo "Cổng 8765 đang bận", thêm `--cong 8766` (hoặc số khác) vào lệnh. Không muốn bật trang thì thêm `--khong-web`.
+- Nếu `phuc-vu` đang chạy sẵn (ví dụ đã cài tự khởi động ở mục 7), cứ chạy `bang-dieu-khien` như trên: lệnh chỉ mở trang của `phuc-vu` đang chạy rồi thoát, báo "phuc-vu đang chạy, đã mở bảng điều khiển". Hoặc tự mở trình duyệt và vào http://127.0.0.1:8765 . (`phuc-vu` cũng in địa chỉ này khi khởi động.)
+- Nếu báo "Cổng 8765 đang bận" (một chương trình khác, không phải `phuc-vu`, đang dùng cổng này), thêm `--cong 8766` (hoặc số khác từ 1 đến 65535) vào lệnh. Không muốn bật trang thì thêm `--khong-web`.
 
 **Các khu vực trên trang**
 
 - **Thanh trên cùng**: tên công ty; số thợ đang làm, rảnh tay, hết hạn mức; ô chọn chế độ mặc định cho việc mới; công tắc bật/tắt lịch tự chạy; nút **+ Giao việc mới**.
 - **Sơ đồ nhóm**: trưởng nhóm ở bên trái, các thợ AI ở bên phải. Xanh lá là đang làm, cam là rảnh tay, đỏ là hết hạn mức (kèm giờ mở lại). Thanh "5 giờ" và "Tuần" chỉ là số **ước tính**. Khi có việc, đường nối sáng lên.
-- **Chờ duyệt**: chỉ hiện khi có dự án đang chờ bạn. Tại đây bạn chọn ý tưởng, đọc truyện hoặc xem video, rồi bấm **Duyệt**, góp ý để làm lại, hoặc bỏ dự án.
-- **Dự án**: danh sách dự án, mới nhất ở trên. Bấm vào một dự án để xem chi tiết, xem video và tải các file.
+- **Chờ duyệt**: chỉ hiện khi có dự án đang chờ bạn (cách duyệt xem bên dưới).
+- **Dự án**: danh sách dự án, mới nhất ở trên. Bấm nút **Chi tiết** ở cuối dòng để xem chi tiết, xem video và tải các file (bấm vào chính dòng dự án thì không có gì xảy ra). Dự án có thư mục có thêm nút **Mở thư mục**. Dự án bị lỗi có nút **Thử lại** (sau khi đã sửa nguyên nhân) và nút **Bỏ**.
 - **Nhật ký**: những việc vừa xảy ra, mới nhất ở trên.
 
-**Duyệt ngay trên trang**: khi dự án nằm ở mục "Chờ duyệt", bấm **Duyệt** (hoặc chọn ý tưởng rồi duyệt). Bấm nhầm hai lần cũng không sao, trang sẽ báo dự án không còn chờ duyệt. Việc làm tiếp do `phuc-vu` đảm nhiệm, nên có thể mất vài giây mới thấy dự án chạy.
+**Giao việc mới**: bấm **+ Giao việc mới** trên thanh trên cùng, gõ yêu cầu (ví dụ "Truyện ma làng quê, giọng kể rùng rợn"), chọn chế độ (sẵn là chế độ mặc định đang chọn trên thanh trên cùng: `step` duyệt ý tưởng và truyện, `final` chỉ duyệt video, `auto` không duyệt), rồi bấm **Giao**. Bấm **Hủy** để đóng mà không giao.
+
+**Duyệt ngay trên trang** (mục "Chờ duyệt"):
+
+- Bước **ý tưởng**: mỗi ý tưởng có một nút **Chọn**. Bấm **Chọn** là duyệt luôn ý tưởng đó, không cần bấm gì thêm.
+- Bước **truyện**: đọc truyện rồi bấm **Duyệt**.
+- Bước **video**: xem video rồi bấm **Đạt**.
+- Muốn làm lại bước ý tưởng hoặc truyện: viết góp ý vào ô bên cạnh rồi bấm **Trả lại**.
+- Muốn bỏ dự án: bấm **Bỏ**, nút đổi thành "Bấm lần nữa để bỏ"; bấm thêm lần nữa trong 3 giây thì dự án mới bị bỏ (quá 3 giây nút tự trở lại như cũ). Cách này cũng dùng cho nút **Bỏ** của dự án lỗi.
+
+Bấm nhầm hai lần cũng không sao, trang sẽ báo dự án không còn chờ duyệt. Việc làm tiếp do `phuc-vu` đảm nhiệm, nên có thể mất vài giây mới thấy dự án chạy.
 
 **Cần biết**
 
