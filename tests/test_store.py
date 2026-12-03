@@ -56,3 +56,17 @@ def test_worker_state(tmp_path):
     s.save_worker_state(WorkerState("w1", [1.5, 2.5, 3.5], None, None))
     s.close()
     assert Store(db).worker_state("w1") == WorkerState("w1", [1.5, 2.5, 3.5], None, None)
+
+
+def test_second_store_can_write_while_first_open(tmp_path):
+    db = tmp_path / "shared.sqlite"
+    a = Store(db)
+    b = Store(db)
+    try:
+        a.add_event("k", "from a")
+        b.add_event("k", "from b")
+        a.add_event("k", "again a")
+        assert {e.message for e in b.events()} == {"from a", "from b", "again a"}
+    finally:
+        a.close()
+        b.close()
