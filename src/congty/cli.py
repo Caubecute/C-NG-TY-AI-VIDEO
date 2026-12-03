@@ -6,6 +6,7 @@ import os
 import errno
 import sys
 import threading
+import urllib.request
 import webbrowser
 from datetime import datetime
 from pathlib import Path
@@ -19,6 +20,16 @@ from .scheduler import clear_busy, serve
 from .snapshot import STATUS_VI, WAIT_VI, snapshot
 from .store import Store
 from .web.server import make_server, start_in_thread
+
+def _port(text: str) -> int:
+    try:
+        n = int(text)
+    except ValueError:
+        n = 0
+    if not 1 <= n <= 65535:
+        raise argparse.ArgumentTypeError(f"cổng phải là số từ 1 đến 65535 (nhận được: {text})")
+    return n
+
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="congty", description="Công ty AI làm video truyện tiếng Việt")
@@ -43,7 +54,7 @@ def build_parser() -> argparse.ArgumentParser:
     for name, hlp in (("phuc-vu", "chạy liên tục theo lịch trong company.yaml (kèm bảng điều khiển)"),
                       ("bang-dieu-khien", "như phuc-vu và tự mở bảng điều khiển trên trình duyệt")):
         sp = sub.add_parser(name, help=hlp)
-        sp.add_argument("--cong", type=int, default=8765, help="cổng của bảng điều khiển (mặc định 8765)")
+        sp.add_argument("--cong", type=_port, default=8765, help="cổng của bảng điều khiển (mặc định 8765)")
         sp.add_argument("--khong-web", action="store_true", help="không bật bảng điều khiển")
     m = sub.add_parser("mo", help="mở thư mục dự án")
     m.add_argument("pid", type=int)
@@ -81,7 +92,24 @@ PREFLIGHT = ("giao", "thu-lai", *SERVING)
 
 
 def _port_busy(exc: OSError) -> bool:
-    return exc.errno == errno.EADDRINUSE or getattr(exc, "winerror", None) == 10048
+    # Windows: 10048 = cổng đang dùng; 10013 = bị chặn (cổng do chương trình khác giữ riêng)
+    return (exc.errno in (errno.EADDRINUSE, errno.EACCES)
+            or getattr(exc, "winerror", None) in (10048, 10013))
+
+
+def _open_running_dashboard(port: int) -> bool:
+    """Nếu phuc-vu đã chạy và bảng điều khiển trả lời ở cổng này thì mở trang đó."""
+    url = f"http://127.0.0.1:{port}"
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # bỏ qua proxy
+    try:
+        with opener.open(url + "/api/trang-thai", timeout=3) as r:
+            if r.status != 200:
+                return False
+    except (OSError, ValueError):
+        return False
+    webbrowser.open(url)
+    print(f"phuc-vu đang chạy, đã mở bảng điều khiển: {url}")
+    return True
 
 
 
@@ -101,6 +129,8 @@ def _run(args, runner, clock, serve_stop=None) -> int:
         except OSError as exc:
             if not _port_busy(exc):
                 raise
+            if args.cmd == "bang-dieu-khien" and _open_running_dashboard(args.cong):
+                return 0
             print(f"Cổng {args.cong} đang bận — dùng --cong khác")
             return 2
     try:
@@ -111,20 +141,25 @@ def _run(args, runner, clock, serve_stop=None) -> int:
 
 
 def _run_locked(args, runner, clock, serve_stop, company, workers, db, server, wake) -> int:
-    if args.cmd in PREFLIGHT:
-        problems = check_environment(company)
-        if problems:
-            print("Chưa sẵn sàng làm việc, cần sửa:")
-            for msg in problems:
-                print(f"  - {msg}")
-            return 2
     lock = EngineLock(company.dir / "congty.lock")
     try:
         # Chỉ một tiến trình được chạy tiếp dự án; ai không giữ khóa thì chỉ ghi nhận.
         locked = args.cmd in ADVANCING and lock.try_acquire()
         if args.cmd in SERVING and not locked:
+            if args.cmd == "bang-dieu-khien":
+                if server is not None:
+                    server.server_close()  # nhả cổng mình vừa giữ trước khi hỏi phuc-vu kia
+                if _open_running_dashboard(args.cong):
+                    return 0
             print(LOCK_SERVE_BUSY)
             return 1
+        if args.cmd in PREFLIGHT:
+            problems = check_environment(company)
+            if problems:
+                print("Chưa sẵn sàng làm việc, cần sửa:")
+                for msg in problems:
+                    print(f"  - {msg}")
+                return 2
         with Store(db) as store:
             kwargs = {"runner": runner or run_worker}
             if clock is not None:

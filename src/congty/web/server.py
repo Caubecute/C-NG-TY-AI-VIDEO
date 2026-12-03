@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import mimetypes
 import os
+import socket
 import sys
 import threading
 from datetime import datetime
@@ -76,6 +77,18 @@ def _parse_range(header: str, size: int) -> tuple[int, int] | None:
 class _Server(ThreadingHTTPServer):
     """Cửa sổ dòng lệnh của chủ công ty phải yên: khách ngắt kết nối thì im lặng,
     lỗi khác chỉ in một dòng (không traceback)."""
+
+    def __init__(self, *a, **k):
+        # Windows: SO_REUSEADDR cho phép hai tiến trình cùng nghe một cổng, nên cổng bận
+        # sẽ không bị phát hiện. Tắt nó và đòi quyền dùng riêng cổng.
+        self.allow_reuse_address = sys.platform != "win32"
+        super().__init__(*a, **k)
+
+    def server_bind(self) -> None:
+        excl = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
+        if sys.platform == "win32" and excl is not None:
+            self.socket.setsockopt(socket.SOL_SOCKET, excl, 1)
+        super().server_bind()
 
     def handle_error(self, request, client_address) -> None:
         exc = sys.exc_info()[1]

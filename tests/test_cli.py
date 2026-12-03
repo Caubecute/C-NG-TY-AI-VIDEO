@@ -355,3 +355,96 @@ def test_bang_dieu_khien_opens_browser(cenv, monkeypatch):
         stop.set()
         t.join(10)
     assert opened == [f"http://127.0.0.1:{port}"]
+
+
+# ---- phuc-vu đã chạy sẵn / cổng không hợp lệ ----
+def _real_server(cenv, port):
+    from congty.config import load_company, load_workers
+    from congty.web.server import make_server, start_in_thread
+    company = load_company(cenv)
+    workers = load_workers(cenv.parent.parent / "workers.yaml")
+    server = make_server(company, workers, cenv / "congty.db", threading.Event(), port=port)
+    start_in_thread(server)
+    return server
+
+
+def test_bang_dieu_khien_when_phuc_vu_already_runs_opens_page(cenv, monkeypatch, capsys):
+    opened = []
+    monkeypatch.setattr("webbrowser.open", lambda url: opened.append(url) or True)
+    monkeypatch.setattr(cli, "serve", lambda e, s, **k: pytest.fail("không được phục vụ lần hai"))
+    port = _free_port()
+    server = _real_server(cenv, port)
+    try:
+        code = cli.main(["--company", str(cenv), "bang-dieu-khien", "--cong", str(port)],
+                        runner=FakeRunner())
+    finally:
+        server.shutdown()
+        server.server_close()
+    url = f"http://127.0.0.1:{port}"
+    assert code == 0 and opened == [url]
+    assert f"phuc-vu đang chạy, đã mở bảng điều khiển: {url}" in capsys.readouterr().out
+
+
+def test_bang_dieu_khien_lock_held_and_page_answers_opens_page(cenv, held_lock, monkeypatch,
+                                                                capsys):
+    opened = []
+    monkeypatch.setattr("webbrowser.open", lambda url: opened.append(url) or True)
+    monkeypatch.setattr(cli, "check_environment", lambda company: ["không được kiểm tra"])
+    port = _free_port()
+    server = _real_server(cenv, port)
+    try:
+        code = cli.main(["--company", str(cenv), "bang-dieu-khien", "--khong-web",
+                         "--cong", str(port)], runner=FakeRunner())
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert code == 0 and opened == [f"http://127.0.0.1:{port}"]
+    assert "phuc-vu đang chạy, đã mở bảng điều khiển" in capsys.readouterr().out
+
+
+def test_bang_dieu_khien_lock_held_nothing_answers_keeps_error(cenv, held_lock, monkeypatch,
+                                                                capsys):
+    monkeypatch.setattr("webbrowser.open", lambda url: pytest.fail("không được mở"))
+    port = _free_port()
+    code = cli.main(["--company", str(cenv), "bang-dieu-khien", "--cong", str(port)],
+                    runner=FakeRunner())
+    assert code == 1 and cli.LOCK_SERVE_BUSY in capsys.readouterr().out
+
+
+def test_bang_dieu_khien_port_busy_by_other_program_keeps_error(cenv, monkeypatch, capsys):
+    monkeypatch.setattr("webbrowser.open", lambda url: pytest.fail("không được mở"))
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        s.listen()
+        port = s.getsockname()[1]
+        code = cli.main(["--company", str(cenv), "bang-dieu-khien", "--cong", str(port)],
+                        runner=FakeRunner())
+    assert code == 2 and f"Cổng {port} đang bận" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("bad", ["0", "65536", "-1", "abc"])
+def test_invalid_port_exit_2(cenv, capsys, bad):
+    with pytest.raises(SystemExit) as ei:
+        cli.main(["--company", str(cenv), "phuc-vu", "--cong", bad])
+    assert ei.value.code == 2
+    assert "cổng phải là số từ 1 đến 65535" in capsys.readouterr().err
+
+
+def test_port_permission_denied_counts_as_busy():
+    import errno as _errno
+    assert cli._port_busy(OSError(_errno.EACCES, "denied"))
+    e = OSError(_errno.EACCES, "denied")
+    e.winerror = 10013
+    assert cli._port_busy(e)
+    assert not cli._port_busy(OSError(_errno.ENOENT, "x"))
+
+
+def test_windows_server_does_not_reuse_address(cenv, monkeypatch):
+    from congty.web import server as srvmod
+    monkeypatch.setattr(srvmod.sys, "platform", "win32")
+    server = _real_server(cenv, 0)
+    try:
+        assert server.allow_reuse_address is False
+    finally:
+        server.shutdown()
+        server.server_close()
