@@ -29,3 +29,11 @@ def test_non_string_values():
 def test_rate_with_trailing_newline_rejected():
     d = parse_direction('{"voice":"vi-VN-X","rate":"+5%\\n","mood":"vui"}', V)
     assert d == Direction("vi-VN-X", "+0%", "vui")
+
+
+def test_parse_direction_music():
+    assert parse_direction('{"music":"  Rùng Rợn "}', V).music == "rùng rợn"
+    assert parse_direction('{"music":""}', V).music == "bất kỳ"
+    assert parse_direction('{"music":5}', V).music == "bất kỳ"
+    assert parse_direction('{"mood":"x"}', V).music == "bất kỳ"
+    assert parse_direction("không json", V).music == "bất kỳ"

@@ -13,6 +13,7 @@ class ToolContext:
     company: Company
     project_folder: Path
     log: Callable[[str], None]
+    settings: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass

@@ -3,10 +3,16 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from congty.plugins.video.render import probe_video
+from congty.plugins.video.render import _run, probe_video
 
 LONG_SIZE = (1920, 1080)
 SHORT_SIZE = (1080, 1920)
+
+
+def _has_audio(path: Path) -> bool:
+    r = _run(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries",
+              "stream=codec_type", "-of", "csv=p=0", str(path)], 60)
+    return r.returncode == 0 and "audio" in r.stdout
 
 
 def _check_one(path: Path, size: tuple[int, int]) -> str | None:
@@ -22,6 +28,8 @@ def _check_one(path: Path, size: tuple[int, int]) -> str | None:
         return f"Video {path.name} có thời lượng 0 giây"
     if (w, h) != size:
         return f"Video {path.name} sai độ phân giải: {w}x{h}, cần {size[0]}x{size[1]}"
+    if not _has_audio(path):
+        return f"Video {path.name} không có âm thanh"
     return None
 
 

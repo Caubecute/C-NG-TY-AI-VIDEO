@@ -11,12 +11,28 @@ from congty.plugins.video.check import check_outputs
 from congty.plugins.video.director import Direction, parse_direction
 from congty.plugins.video import preflight
 from congty.plugins.video.gameplay import pick_clip
+from congty.plugins.video.music import music_moods, pick_track
 from congty.plugins.video.render import render
 from congty.plugins.video.subtitles import chunk_words, write_ass
 from congty.plugins.video.tts import synthesize
 
 
 MOODS_NOTE = "Các loại clip có sẵn (chọn đúng một tên cho mood): "
+MUSIC_NOTE = "Các loại nhạc có sẵn: "
+DEFAULT_MUSIC_DB = -18.0
+
+
+def music_dir(company) -> Path:
+    """Thư mục nhạc nền: `video.music_dir` nếu có, mặc định thư mục `nhac` cạnh `gameplay`."""
+    configured = getattr(company.video, "music_dir", None)
+    return Path(configured) if configured else Path(company.video.gameplay_dir).parent / "nhac"
+
+
+def _music_volume(settings: dict[str, str]) -> float:
+    try:
+        return float(str(settings.get("music_volume_db", DEFAULT_MUSIC_DB)).strip())
+    except ValueError:
+        return DEFAULT_MUSIC_DB
 
 
 def clean_narration(md: str) -> str:
@@ -49,7 +65,9 @@ class VideoPlugin:
             return None
         gp = Path(company.video.gameplay_dir)
         moods = sorted(p.name for p in gp.iterdir() if p.is_dir()) if gp.is_dir() else []
-        return MOODS_NOTE + (", ".join(moods) if moods else "bất kỳ")
+        music = music_moods(music_dir(company))
+        return (MOODS_NOTE + (", ".join(moods) if moods else "bất kỳ") + "\n"
+                + MUSIC_NOTE + (", ".join(music) if music else "bất kỳ"))
 
     def run(self, ctx: ToolContext) -> ToolResult:
         try:
@@ -72,9 +90,12 @@ class VideoPlugin:
             direction = parse_direction(dd.read_text(encoding="utf-8"), settings.default_voice)
         else:
             ctx.log("Thiếu dao_dien.json, dùng giọng và tốc độ mặc định")
-            direction = Direction(settings.default_voice, "+0%", "bất kỳ")
+            direction = Direction(settings.default_voice, "+0%", "bất kỳ", "bất kỳ")
 
         rng = self._rng or random.Random()
+        use_music = str(ctx.settings.get("music_enabled", "1")).strip() != "0"
+        music_db = _music_volume(ctx.settings)
+        mdir = music_dir(ctx.company)
         video_dir = folder / "video"
         tam = video_dir / "_tam"
         tam.mkdir(parents=True, exist_ok=True)
@@ -95,7 +116,18 @@ class VideoPlugin:
             words = synthesize(text, direction.voice, direction.rate, audio)
             write_ass(chunk_words(words, per_chunk), ass, layout, label=label)
             clip = pick_clip(settings.gameplay_dir, direction.mood, rng)
-            out = render(clip, rng, audio, ass, layout, video_dir / f"{name}.mp4")
+            target = video_dir / f"{name}.mp4"
+            track = pick_track(mdir, direction.music, rng) if use_music else None
+            if track is None:
+                out = render(clip, rng, audio, ass, layout, target)
+            else:
+                try:
+                    out = render(clip, rng, audio, ass, layout, target,
+                                 music=track, music_volume_db=music_db)
+                except RuntimeError as e:
+                    reason = " ".join(str(e).split())[-160:]
+                    ctx.log(f"Bỏ nhạc nền cho {target.name}: {reason}")
+                    out = render(clip, rng, audio, ass, layout, target)
             ctx.log(f"Đã dựng {out.name}")
             files.append(out)
 

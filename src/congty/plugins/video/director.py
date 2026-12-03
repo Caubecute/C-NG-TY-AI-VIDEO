@@ -16,6 +16,7 @@ class Direction:
     voice: str
     rate: str
     mood: str
+    music: str = DEFAULT_MOOD
 
 
 def parse_direction(text: str, default_voice: str) -> Direction:
@@ -30,4 +31,6 @@ def parse_direction(text: str, default_voice: str) -> Direction:
         rate = DEFAULT_RATE
     mood = data.get("mood")
     mood = mood.strip().lower() if isinstance(mood, str) else ""
-    return Direction(voice, rate, mood or DEFAULT_MOOD)
+    music = data.get("music")
+    music = music.strip().lower() if isinstance(music, str) else ""
+    return Direction(voice, rate, mood or DEFAULT_MOOD, music or DEFAULT_MOOD)

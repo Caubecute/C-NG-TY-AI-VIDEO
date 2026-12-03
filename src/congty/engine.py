@@ -192,7 +192,8 @@ class Engine:
             plugin = get_plugin(step.plugin or "")
             result = plugin.run(ToolContext(
                 self.company, folder,
-                log=lambda msg: notify.log(self.store, step.id, msg, p.id, project_folder=folder)))
+                log=lambda msg: notify.log(self.store, step.id, msg, p.id, project_folder=folder),
+                settings=self.store.all_settings()))
         except Exception as e:  # plugin lỗi bất ngờ: không để lọt traceback
             self._fail(p.id, f"Bước {step.id} lỗi: {e}")
         if not result.ok:

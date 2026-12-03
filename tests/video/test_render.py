@@ -82,3 +82,27 @@ def test_missing_ffmpeg_gives_install_hint(monkeypatch):
         probe_duration(Path("a.mp3"))
     assert "winget install Gyan.FFmpeg" in str(exc.value)
     assert "ffprobe" in str(exc.value)
+
+
+def test_cmd_without_music_unchanged():
+    cmd = build_ffmpeg_cmd(
+        Path("clip.mp4"), 1.5, Path("a.mp3"), Path("s.ass"), 5.0, "short", Path("o.mp4"))
+    assert cmd == [
+        "ffmpeg", "-y", "-stream_loop", "-1", "-ss", "1.500", "-i", "clip.mp4",
+        "-i", "a.mp3", "-t", "5.000", "-map", "0:v", "-map", "1:a",
+        "-vf", "scale=-2:1920,crop=1080:1920,ass=s.ass", "-c:v", "libx264",
+        "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", "-c:a", "aac",
+        "-b:a", "160k", "-shortest", "o.mp4"]
+
+
+def test_cmd_with_music_has_sidechain_and_fades():
+    cmd = build_ffmpeg_cmd(
+        Path("clip.mp4"), 0, Path("a.mp3"), Path("s.ass"), 30.0, "short", Path("o.mp4"),
+        music=Path("m.mp3"), music_volume_db=-18.0)
+    assert cmd.count("-stream_loop") == 2
+    fc = cmd[cmd.index("-filter_complex") + 1]
+    for part in ("sidechaincompress", "afade=t=in", "afade=t=out", "volume=-18dB", "amix"):
+        assert part in fc
+    assert "afade=t=out:st=27.000:d=3" in fc
+    assert "[aout]" in cmd and "m.mp3" in cmd
+    assert "-vf" in cmd and cmd[-1] == "o.mp4"

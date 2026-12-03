@@ -115,12 +115,14 @@ class StubVideo:
         self.runs = 0
         self.fail: str | None = None
         self.notes: dict[str, str] = {}
+        self.seen_settings: dict[str, str] | None = None
 
     def prompt_notes(self, company, dept_id):
         return self.notes.get(dept_id)
 
     def run(self, ctx):
         self.runs += 1
+        self.seen_settings = dict(ctx.settings)
         if self.fail:
             return ToolResult(False, [], self.fail)
         out = Path(ctx.project_folder) / "video"
@@ -618,3 +620,12 @@ def test_busy_label_set_during_call(env):
     for w in env.workers:
         ws = env.store.worker_state(w)
         assert ws.busy_label is None and ws.busy_since is None
+
+
+def test_engine_passes_settings_to_tool_context(env):
+    env.store.set_setting("music_enabled", "0")
+    env.store.set_setting("music_volume_db", "-12")
+    pid = env.engine.start("Truyện ma làng quê", "auto")
+    assert env.engine.advance(pid) == "done"
+    assert env.video.seen_settings["music_enabled"] == "0"
+    assert env.video.seen_settings["music_volume_db"] == "-12"

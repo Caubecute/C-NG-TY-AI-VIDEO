@@ -189,6 +189,10 @@ class Store:
         row = self._conn.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
         return row["value"] if row else default
 
+    def all_settings(self) -> dict[str, str]:
+        return {r["key"]: r["value"] for r in
+                self._conn.execute("SELECT key, value FROM settings")}
+
     def set_setting(self, key: str, value: str | None) -> None:
         with self._conn:
             if value is None:

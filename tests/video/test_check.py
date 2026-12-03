@@ -13,11 +13,13 @@ needs_ffmpeg = pytest.mark.skipif(
     not (shutil.which("ffmpeg") and shutil.which("ffprobe")), reason="no ffmpeg")
 
 
-def _video(path: Path, size: str):
+def _video(path: Path, size: str, audio: bool = True):
     path.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i",
-                    f"color=c=black:size={size}:rate=10:duration=0.5", "-pix_fmt", "yuv420p",
-                    str(path)], check=True)
+    cmd = ["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i",
+           f"color=c=black:size={size}:rate=10:duration=0.5"]
+    if audio:
+        cmd += ["-f", "lavfi", "-i", "sine=frequency=440:duration=0.5", "-c:a", "aac"]
+    subprocess.run(cmd + ["-pix_fmt", "yuv420p", str(path)], check=True)
 
 
 def _project(tmp_path, n_parts=2) -> Path:
@@ -49,6 +51,16 @@ def test_check_reports_missing_wrong_size_and_empty(tmp_path):
     assert "phan_02.mp4" in text and "rỗng" in text
     assert "phan_03.mp4" in text and "Thiếu" in text
     assert not any("phan_01" in x for x in problems)
+
+
+@needs_ffmpeg
+def test_check_requires_audio_stream(tmp_path):
+    p = _project(tmp_path, 1)
+    _video(p / "video" / "ban_dai.mp4", "1920x1080")
+    _video(p / "video" / "phan_01.mp4", "1080x1920", audio=False)
+    problems = check_outputs(p)
+    assert len(problems) == 1
+    assert "phan_01.mp4" in problems[0] and "âm thanh" in problems[0]
 
 
 def test_check_missing_long_video(tmp_path):
