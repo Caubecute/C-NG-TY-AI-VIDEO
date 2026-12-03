@@ -72,7 +72,7 @@ CREATE TABLE IF NOT EXISTS posts (
   file TEXT NOT NULL, title TEXT NOT NULL DEFAULT '', caption TEXT NOT NULL DEFAULT '',
   scheduled_at REAL NOT NULL, status TEXT NOT NULL DEFAULT 'cho',
   attempts INTEGER NOT NULL DEFAULT 0, next_try_at REAL, remote_id TEXT, url TEXT, error TEXT,
-  created_at REAL NOT NULL,
+  created_at REAL NOT NULL, posted_at REAL,
   UNIQUE(project_id, account_id, file));
 CREATE INDEX IF NOT EXISTS posts_status ON posts(status, scheduled_at);
 """
@@ -93,6 +93,9 @@ class Store:
         for col, typ in (("busy_label", "TEXT"), ("busy_since", "REAL")):
             if col not in cols:
                 self._conn.execute(f"ALTER TABLE workers ADD COLUMN {col} {typ}")
+        cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(posts)")}
+        if "posted_at" not in cols:  # giờ đăng thật (giãn cách tính từ đây)
+            self._conn.execute("ALTER TABLE posts ADD COLUMN posted_at REAL")
         self._conn.commit()
 
     def close(self) -> None:

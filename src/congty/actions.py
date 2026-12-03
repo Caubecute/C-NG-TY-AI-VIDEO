@@ -273,7 +273,7 @@ class Actions:
                 "platform": p.platform, "kind": p.kind, "file": p.file, "title": p.title,
                 "caption": p.caption, "scheduled_at": p.scheduled_at, "status": p.status,
                 "attempts": p.attempts, "next_try_at": p.next_try_at, "url": p.url,
-                "error": p.error, "created_at": p.created_at}
+                "error": p.error, "created_at": p.created_at, "posted_at": p.posted_at}
 
     def _bai(self, post_id: int) -> _outbox.Post:
         p = _outbox.get_post(self.store, post_id)
@@ -338,11 +338,12 @@ class Actions:
             if p.status not in ("cho", "loi", "huy"):
                 raise ActionError(f"Bài #{post_id} đang tải hoặc đã đăng, không đánh dấu được",
                                   409)
+            now = self.engine.clock().timestamp()
             with self.store._conn:
                 cur = self.store._conn.execute(
                     "UPDATE posts SET status='da_dang', url=COALESCE(?, url), error=NULL,"
-                    " next_try_at=NULL WHERE id=? AND status IN ('cho','loi','huy')",
-                    (url, post_id))
+                    " next_try_at=NULL, posted_at=? WHERE id=? AND status IN ('cho','loi','huy')",
+                    (url, now, post_id))
             if not cur.rowcount:
                 raise ActionError(f"Bài #{post_id} vừa đổi trạng thái, thử lại sau", 409)
             return {"post": self._post_dict(self._bai(post_id))}

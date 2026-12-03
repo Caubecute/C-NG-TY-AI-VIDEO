@@ -216,6 +216,92 @@ def test_respace_overdue(st):
     assert [p.file for p in due_posts(st, now) if p.account_id == yt.id] == ["video/phan_01.mp4"]
 
 
+def test_spacing_counts_from_actual_posting_time(st, secrets):
+    """Bài trước đăng trễ (vd. tài khoản vừa đăng nhập lại): bài sau vẫn phải cách giờ đăng
+    THẬT của bài trước đủ khoảng cách, không chỉ theo giờ hẹn."""
+    pid = make_project(st, st.tmp, parts=2, long=False)
+    yt = account(st, "youtube")
+    give_token(secrets, yt)
+    p1, p2 = enqueue_project(pid, [yt.id], st, T0, 3)  # T0, T0+3h
+    acc.set_status(st, yt.id, "can_dang_nhap_lai")
+    up = Uploader()
+    process_due(st, secrets, {"youtube": up}, T0 + 1 * H)
+    assert up.calls == []
+    acc.set_status(st, yt.id, "ok")  # đăng nhập lại lúc T0+2.9h
+    t1 = T0 + 2.9 * H
+    respace_overdue(st, t1, 3)
+    process_due(st, secrets, {"youtube": up}, t1)
+    assert get_post(st, p1).status == "da_dang" and get_post(st, p1).posted_at == t1
+    # T0+3h: giờ hẹn của Phần 2 đã tới nhưng Phần 1 mới lên 6 phút trước
+    for t in (T0 + 3 * H + 1, t1 + 3 * H - 1):
+        respace_overdue(st, t, 3)
+        assert due_posts(st, t) == []
+        process_due(st, secrets, {"youtube": up}, t)
+    assert [c[0].id for c in up.calls] == [p1]
+    assert [p.id for p in due_posts(st, t1 + 3 * H)] == [p2]
+    process_due(st, secrets, {"youtube": up}, t1 + 3 * H)
+    assert get_post(st, p2).posted_at == t1 + 3 * H
+
+
+def test_spacing_gate_per_account_and_zero_spacing(st, secrets):
+    pid = make_project(st, st.tmp, parts=1, long=False)
+    yt, tt = account(st, "youtube"), account(st, "tiktok")
+    [y1] = enqueue_project(pid, [yt.id], st, T0, 3)
+    [t1] = enqueue_project(pid, [tt.id], st, T0, 3)
+    pid2 = make_project(st, st.tmp, parts=1, long=False)
+    [y2] = enqueue_project(pid2, [yt.id], st, T0, 0)
+    st._conn.execute("UPDATE posts SET status='da_dang', posted_at=? WHERE id=?",
+                     (T0 + 2 * H, y1))
+    st._conn.execute("UPDATE posts SET scheduled_at=? WHERE id=?", (T0, y2))
+    st._conn.commit()
+    # tài khoản TikTok không bị ảnh hưởng bởi bài YouTube vừa đăng
+    assert sorted(p.id for p in due_posts(st, T0 + 2 * H, 3)) == [t1]
+    assert sorted(p.id for p in due_posts(st, T0 + 5 * H, 3)) == sorted([t1, y2])
+    # khoảng cách 0: không chặn
+    assert sorted(p.id for p in due_posts(st, T0 + 2 * H, 0)) == sorted([t1, y2])
+    # mặc định đọc cài đặt khoang_cach_dang_gio
+    st.set_setting("khoang_cach_dang_gio", "1")
+    assert sorted(p.id for p in due_posts(st, T0 + 3 * H)) == sorted([t1, y2])
+
+
+def test_mark_posted_sets_posted_at(env, act):
+    pid = _done_project(env, parts=1)
+    yt = acc.upsert_account(env.store, "youtube", "UC1", "Kênh")
+    a, b = act.dang(pid, [yt.id])["ids"]
+    act.danh_dau_da_dang(a, None)
+    now = env.clock().timestamp()
+    assert get_post(env.store, a).posted_at == now
+    # Phần 1 (hẹn sau 3 h) vẫn phải chờ đủ 3 h kể từ lúc đánh dấu
+    env.store._conn.execute("UPDATE posts SET scheduled_at=? WHERE id=?", (now, b))
+    env.store._conn.commit()
+    assert due_posts(env.store, now + 60) == []
+    assert [p.id for p in due_posts(env.store, now + 3 * H)] == [b]
+
+
+def test_old_database_gets_posted_at_column(tmp_path):
+    import sqlite3
+    db = tmp_path / "old.db"
+    con = sqlite3.connect(db)
+    con.executescript("""CREATE TABLE posts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER NOT NULL,
+      account_id INTEGER NOT NULL, platform TEXT NOT NULL, kind TEXT NOT NULL,
+      file TEXT NOT NULL, title TEXT NOT NULL DEFAULT '', caption TEXT NOT NULL DEFAULT '',
+      scheduled_at REAL NOT NULL, status TEXT NOT NULL DEFAULT 'cho',
+      attempts INTEGER NOT NULL DEFAULT 0, next_try_at REAL, remote_id TEXT, url TEXT,
+      error TEXT, created_at REAL NOT NULL, UNIQUE(project_id, account_id, file));
+      INSERT INTO posts (project_id, account_id, platform, kind, file, scheduled_at, status,
+        created_at) VALUES (1, 1, 'youtube', 'video', 'video/ban_dai.mp4', 1, 'da_dang', 1);""")
+    con.commit()
+    con.close()
+    s = Store(db)
+    try:
+        [p] = list_posts(s)
+        assert p.posted_at is None and p.status == "da_dang"
+        Store(db).close()  # mở lại: không thêm cột lần nữa
+    finally:
+        s.close()
+
+
 # ---------------------------------------------------------------- khôi phục
 def test_recover_interrupted_message_exact(st):
     pid = make_project(st, st.tmp, parts=1, long=False)

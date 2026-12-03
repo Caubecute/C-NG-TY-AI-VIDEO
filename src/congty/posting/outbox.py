@@ -57,6 +57,7 @@ class Post:
     url: str | None
     error: str | None
     created_at: float
+    posted_at: float | None = None  # giờ đăng thật (đăng xong hoặc Đánh dấu đã đăng)
 
 
 @dataclass
@@ -312,10 +313,16 @@ def install_auto_post(engine, store: Store) -> None:
 
 
 # ------------------------------------------------------------------ đến hạn & giãn cách
-def due_posts(store: Store, now: float) -> list[Post]:
+def due_posts(store: Store, now: float, spacing: float | None = None) -> list[Post]:
     """Tối đa một bài / tài khoản đang ổn: bài `cho` sớm nhất (scheduled_at, id) của tài khoản,
     và chỉ khi chính bài đó đến hạn. Bài sớm nhất đang chờ thử lại thì tài khoản đó chờ theo
-    (Phần sau không được đăng trước Phần trước)."""
+    (Phần sau không được đăng trước Phần trước). Ngoài giờ hẹn, bài chỉ đến hạn khi đã cách
+    lần đăng THẬT gần nhất của tài khoản (`posted_at`) ít nhất `spacing` giờ (mặc định: cài đặt
+    khoang_cach_dang_gio) — bài trước đăng trễ thì bài sau cũng lùi theo, không dồn."""
+    step = max(0.0, float(spacing_hours(store) if spacing is None else spacing)) * 3600.0
+    last = {r[0]: float(r[1]) for r in store._conn.execute(
+        "SELECT account_id, MAX(posted_at) FROM posts WHERE posted_at IS NOT NULL"
+        " GROUP BY account_id")}
     rows = store._conn.execute(
         "SELECT p.* FROM posts p JOIN accounts a ON a.id = p.account_id"
         " WHERE p.status='cho' AND a.status='ok'"
@@ -326,7 +333,9 @@ def due_posts(store: Store, now: float) -> list[Post]:
         if r["account_id"] in seen:
             continue
         seen.add(r["account_id"])
-        if r["scheduled_at"] <= now and (r["next_try_at"] is None or r["next_try_at"] <= now):
+        prev = last.get(r["account_id"])
+        if (r["scheduled_at"] <= now and (r["next_try_at"] is None or r["next_try_at"] <= now)
+                and (prev is None or now >= prev + step)):
             out.append(_post(r))
     return out
 
@@ -454,7 +463,7 @@ def _process_one(store: Store, secrets: SecretsStore, uploaders: dict[str, Uploa
     if getattr(res, "remote_id", None) is None:
         raise TypeError("bộ tải lên không trả kết quả hợp lệ")
     _set(store, post.id, "dang_tai", status="da_dang", remote_id=str(res.remote_id),
-         url=getattr(res, "url", None), error=None, next_try_at=None)
+         url=getattr(res, "url", None), error=None, next_try_at=None, posted_at=now)
     log("post", f"Đã đăng {_label(post, account)}" + (f": {res.url}" if res.url else ""),
         post.project_id)
 
