@@ -164,6 +164,47 @@ Bảng điều khiển là một trang web chạy ngay trên máy bạn, để x
 
 Bấm nhầm hai lần cũng không sao, trang sẽ báo dự án không còn chờ duyệt. Việc làm tiếp do `phuc-vu` đảm nhiệm, nên có thể mất vài giây mới thấy dự án chạy.
 
+### Văn phòng 3D (trang **Văn phòng**)
+
+Bấm **Văn phòng** trên thanh chọn trang. Trang này cho thấy cùng công ty dưới dạng một văn phòng 3D, cập nhật mỗi 2 giây như trang Tổng quan.
+
+![Văn phòng 3D](docs/screenshots/van-phong.png)
+
+**Phòng**
+- Mỗi phòng ban là một phòng: Ý tưởng, Content, Tạo nội dung, Đạo diễn.
+- Có thêm **Xưởng video**, **Phòng họp CEO** và **Góc nghỉ**.
+- Phòng lấy theo file cấu hình công ty, nên công ty khác có phòng của công ty đó.
+
+**Nhân vật:** mỗi AI là một nhân vật. Màu cam đất là Claude, xanh lá là ChatGPT, xanh dương là Gemini.
+- **Đang làm:** đứng ở bàn trong phòng đang làm, nhún nhẹ. Nhãn trên đầu ghi việc đang làm và thời gian đã chạy.
+- **Rảnh tay:** ngồi ở Góc nghỉ. Riêng Claude (CEO) ngồi ở Phòng họp CEO, khi chấm bài của phòng nào thì đi sang phòng đó.
+- **Hết hạn mức:** nằm ngủ, mờ đi, nhãn ghi giờ mở lại.
+- Đổi việc thì nhân vật đi bộ sang phòng mới.
+- AI đang làm cho công ty khác thì vẫn ở chỗ quen (Góc nghỉ hoặc Phòng họp CEO), nhãn ghi việc đang làm.
+
+**Dấu hiệu trên phòng**
+- Phòng có người đang làm thì **sáng đèn**: sàn sáng hơn, màn hình bật, nhãn tên phòng chuyển màu cam.
+- Nhãn tên phòng ghi số dự án đang ở phòng đó.
+- Phòng có dự án **chờ duyệt** có dấu **!** màu cam.
+
+**Cách dùng**
+- Kéo chuột trái để xoay, lăn chuột để phóng to/thu nhỏ, kéo chuột phải để dời khung. Bấm **Về góc nhìn ban đầu** để nhìn lại toàn cảnh.
+- Bấm **nhãn tên một AI**: hiện thẻ ghi trạng thái, việc đang làm, thanh hạn mức 5 giờ và tuần (ước tính), các phòng ban AI đó thuộc về.
+- Bấm **nhãn tên một phòng**: hiện danh sách dự án đang ở phòng đó. Bấm một dự án để mở ngăn chi tiết.
+  - Có dự án chờ duyệt thì có nút **Duyệt ở Tổng quan**. Việc duyệt vẫn làm ở mục "Chờ duyệt" của trang Tổng quan.
+  - Bấm **Đóng**, phím Esc hoặc bấm ra ngoài để đóng thẻ.
+
+**Cột bên phải**
+- **Giao việc nhanh cho CEO:** gõ yêu cầu, chọn chế độ, bấm **Giao**. Kết quả giống nút **+ Giao việc mới**.
+- Khi có dự án chờ duyệt, dòng "N dự án chờ duyệt" đưa bạn về Tổng quan.
+- **Nhật ký sống:** giống mục Nhật ký ở Tổng quan.
+
+**Cần biết về Văn phòng**
+- Thư viện 3D (three.js) nằm sẵn trong chương trình, **không cần internet**. Nó chỉ tải khi mở trang Văn phòng, nên trang Tổng quan vẫn nhanh.
+- Cảnh chỉ vẽ khi trang Văn phòng đang mở và cửa sổ đang hiện. Chuyển sang trang khác hoặc thu nhỏ trình duyệt thì cảnh dừng, đỡ tốn máy.
+- Máy hoặc trình duyệt không hỗ trợ 3D (WebGL) thì trang báo "Máy/trình duyệt này không hiển thị được 3D". Phần giao việc và nhật ký vẫn dùng bình thường. Thường cập nhật trình duyệt (Chrome, Edge) và driver card màn hình là chạy được.
+- Windows đang bật "giảm hiệu ứng chuyển động" thì nhân vật đổi chỗ ngay, không đi bộ.
+
 **Cần biết**
 
 - Trang chỉ hoạt động **khi `phuc-vu` hoặc `bang-dieu-khien` đang chạy**. Nếu chương trình dừng, trang hiện dải đỏ "Mất kết nối với phuc-vu" và tự thử lại.
