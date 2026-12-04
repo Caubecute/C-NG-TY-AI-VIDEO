@@ -20,6 +20,8 @@ const S = {
   home: { pos: new THREE.Vector3(), target: new THREE.Vector3() },
   active: false, raf: 0, roomsKey: "", rooms: new Map(), avatars: new Map(),
   snap: null, reduce: false, clock: new THREE.Clock(),
+  seats: new Map(),   // id phòng -> Map(id thợ -> số ghế): giữ ghế khi người khác ra vào
+  cardSig: null, cardTask: null,
 };
 
 /* ================================================================ bố cục (thuần, test gọi trực tiếp) */
@@ -352,20 +354,48 @@ function shorten(text, max) {
   return t.length > max ? t.slice(0, max - 1) + "…" : t;
 }
 
+/** Ghế trong phòng: ai đang ở thì giữ ghế cũ, người mới lấy ghế trống số nhỏ nhất. */
+function assignSeats(roomOf) {
+  const byRoom = new Map();
+  for (const [wid, room] of roomOf) {
+    if (!byRoom.has(room)) byRoom.set(room, []);
+    byRoom.get(room).push(wid);
+  }
+  for (const room of [...S.seats.keys()]) if (!byRoom.has(room)) S.seats.delete(room);
+  for (const [room, wids] of byRoom) {
+    const old = S.seats.get(room) || new Map();
+    const next = new Map();
+    for (const wid of wids) if (old.has(wid)) next.set(wid, old.get(wid));
+    const used = new Set(next.values());
+    let free = 0;
+    for (const wid of wids) {
+      if (next.has(wid)) continue;
+      while (used.has(free)) free++;
+      next.set(wid, free);
+      used.add(free);
+    }
+    S.seats.set(room, next);
+  }
+}
+
 function placeAvatars(snap) {
   const office = snap.office;
   const everyone = [snap.leader, ...snap.workers];
   const seen = new Set();
-  const perRoom = new Map();
+  const roomOf = new Map();
+  for (const w of everyone) {
+    let room = office.worker_rooms[w.id];
+    if (!S.rooms.has(room)) room = S.rooms.has("nghi") ? "nghi" : S.rooms.keys().next().value;
+    roomOf.set(w.id, room);
+  }
+  assignSeats(roomOf);
   for (const w of everyone) {
     seen.add(w.id);
     let a = S.avatars.get(w.id);
     if (!a) { a = buildAvatar(w); S.avatars.set(w.id, a); }
     setAvatarText(a, w);
-    let room = office.worker_rooms[w.id];
-    if (!S.rooms.has(room)) room = S.rooms.has("nghi") ? "nghi" : S.rooms.keys().next().value;
-    const idx = perRoom.get(room) || 0;
-    perRoom.set(room, idx + 1);
+    const room = roomOf.get(w.id);
+    const idx = S.seats.get(room).get(w.id);
     const seat = seatFor(S.rooms.get(room).rect, idx);
     a.below = idx % 2 === 1;  // hai người cạnh nhau: người thứ hai treo nhãn dưới chân, không đè
     const target = new THREE.Vector3(seat.x, 0.16, seat.z);
@@ -444,6 +474,7 @@ function bar(label, pct) {
 
 function openCard(kind, id) {
   S.cardFor = { kind, id };
+  S.cardSig = null;
   renderCard();
 }
 
@@ -451,11 +482,33 @@ function closeCard() {
   if (!S.card || S.card.hidden) return;
   S.card.hidden = true;
   S.cardFor = null;
+  S.cardSig = null;
 }
 
+/** Dựng thẻ khi nội dung đổi. Chỉ thời gian chạy đổi thì sửa tại chỗ, để nút đang được chọn
+ *  (bàn phím) hay đang bấm dở không bị thay mất mỗi 2 giây. */
 function renderCard() {
   const f = S.cardFor, snap = S.snap;
   if (!f || !snap) return;
+  let sig, taskText = null;
+  if (f.kind === "worker") {
+    const w = [snap.leader, ...snap.workers].find((x) => x.id === f.id);
+    if (!w) return closeCard();
+    sig = JSON.stringify(["w", w.label, w.status, w.status_vi, w.task, w.pct_5h, w.pct_week, w.departments]);
+    if (w.status === "dang_lam" && w.task) taskText = w.task + (w.elapsed ? " · " + w.elapsed : "");
+  } else {
+    const r = snap.office.rooms.find((x) => x.id === f.id);
+    if (!r) return closeCard();
+    sig = JSON.stringify(["r", r.name, snap.office.projects.filter((p) => p.room === r.id),
+      [snap.leader, ...snap.workers].filter((w) => snap.office.worker_rooms[w.id] === r.id).map((w) => w.label),
+      !!S.hooks.gotoApprovals]);
+  }
+  if (sig === S.cardSig && !S.card.hidden) {
+    if (S.cardTask && taskText !== null && S.cardTask.textContent !== taskText) S.cardTask.textContent = taskText;
+    return;
+  }
+  S.cardSig = sig;
+  S.cardTask = null;
   const close = el("button", "nut nho vp-dong", "Đóng");
   close.type = "button";
   close.addEventListener("click", closeCard);
@@ -466,7 +519,8 @@ function renderCard() {
     parts.push(el("h3", null, w.label + (w.id === snap.leader.id ? " · CEO" : "")));
     parts.push(el("p", "vp-the-trang-thai " + (STATUS_CLASS[w.status] || ""), w.status_vi));
     if (w.status === "dang_lam" && w.task) {
-      parts.push(el("p", "vp-the-viec", w.task + (w.elapsed ? " · " + w.elapsed : "")));
+      S.cardTask = el("p", "vp-the-viec", taskText);
+      parts.push(S.cardTask);
     }
     parts.push(bar("5 giờ", w.pct_5h), bar("Tuần", w.pct_week), el("p", "vp-nho", "Hạn mức là ước tính."));
     if (w.departments && w.departments.length) parts.push(el("p", "vp-nho", "Phòng ban: " + w.departments.join(", ")));
@@ -507,6 +561,7 @@ export function update(snap) {
   if (key !== S.roomsKey) {
     S.roomsKey = key;
     buildRooms(snap.office.rooms);
+    S.seats.clear();
     for (const a of S.avatars.values()) a.room = null;  // phòng đổi chỗ: đặt lại, không đi bộ
   }
   updateRooms(snap);

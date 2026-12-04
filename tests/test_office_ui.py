@@ -229,3 +229,33 @@ def test_office_screenshot(ui):
     if os.environ.get("CONGTY_SCREENSHOT") == "1":
         out = ROOT / "docs" / "screenshots" / "van-phong.png"
         page.screenshot(path=str(out))
+
+
+def test_office_card_keeps_focus_across_polls(ui):
+    page = _open_office(ui)
+    _wait_scene(page)
+    page.click(".vp-nhan-phong[data-room='y_tuong']")
+    page.locator("#vp-the button.vp-du-an").focus()
+    page.wait_for_timeout(4500)  # hơn hai lần làm mới
+    assert page.evaluate("document.activeElement.classList.contains('vp-du-an')")
+
+
+def test_office_quick_assign_uses_default_mode_on_direct_load(ui):
+    ui.store.set_setting("default_mode", "auto")
+    page = ui.page
+    page.goto(ui.url + "#van-phong")
+    _wait_scene(page)
+    expect(page.locator("#vp-che-do")).to_have_value("auto")
+
+
+def test_office_seat_sticks_when_others_leave(ui):
+    page = _open_office(ui)
+    _wait_scene(page)
+    state = "async () => (await import('/static/office.js')).debugState()"
+    before = page.evaluate(state)["gemini1"]
+    assert before["room"] == "nghi"
+    ts = ui.clock().timestamp()
+    ui.store.save_worker_state(WorkerState("chatgpt1", [], None, ui.pid, "Phòng Ý tưởng: a", ts))
+    expect(page.locator(".vp-nhan-tho[data-worker='chatgpt1']")).to_have_attribute(
+        "data-room", "y_tuong", timeout=6000)
+    assert page.evaluate(state)["gemini1"] == before

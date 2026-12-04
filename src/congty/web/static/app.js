@@ -1346,6 +1346,8 @@ async function submitNewTask(ev) {
 /** Cột phải của Văn phòng (giao việc nhanh, lối tắt chờ duyệt, nhật ký): chạy cả khi không có 3D. */
 function renderOfficeSide(snap) {
   renderLog(snap.events, "vp-nhat-ky");
+  // Giống hộp "+ Giao việc mới": theo chế độ mặc định, trừ khi người dùng đã tự chọn ở ô này.
+  if (!$("vp-che-do").dataset.daChon) $("vp-che-do").value = snap.settings.default_mode;
   const n = snap.projects.filter((p) => p.status === "awaiting_approval").length;
   const link = $("vp-cho-duyet");
   setText(link, n + " dự án chờ duyệt → xem ở Tổng quan");
@@ -1375,7 +1377,6 @@ async function ensureOffice() {
   if (o.mod || o.loading || o.failed) return;
   o.loading = true;
   const box = $("vp-canh");
-  if (!$("vp-che-do").dataset.daChon && state.snap) $("vp-che-do").value = state.snap.settings.default_mode;
   try {
     const mod = await import("/static/office.js");
     const ok = mod.mount(box, { openDetail, gotoApprovals: () => { location.hash = "#tong-quan"; } });
