@@ -330,6 +330,8 @@ def test_serve_recovers_respaces_and_posts(tmp_path, monkeypatch):
     store._conn.commit()
     checks = []
     monkeypatch.setattr(oauth, "check_expiry", lambda s, sec: checks.append(1))
+    # Mã quyền mẫu hết hạn theo đồng hồ giả của bài test, không theo giờ thật của máy chạy test.
+    monkeypatch.setattr(oauth, "_now", lambda: now_ts)
     calls = []
 
     def up(post, account, token, path, settings):

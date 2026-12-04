@@ -19,6 +19,7 @@ from test_engine import env  # noqa: F401
 
 H = 3600.0
 T0 = 1_800_000_000.0
+FAR_FUTURE = 4_102_444_800.0  # 2100-01-01: mã quyền mẫu còn hạn bất kể ngày chạy test (oauth dùng giờ thật)
 
 DANG_BAI = """## Đăng bài
 - Tiêu đề YouTube: Ngôi nhà số 13
@@ -65,7 +66,7 @@ def account(store, platform, rid=None, auto=False):
 
 
 def give_token(secrets, a, token="tok"):
-    secrets.set(acc.token_key(a.id), {"access_token": token, "expires_at": T0 + 100 * 86400})
+    secrets.set(acc.token_key(a.id), {"access_token": token, "expires_at": FAR_FUTURE})
 
 
 def posts_of(store, account_id):
