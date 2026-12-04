@@ -6,6 +6,7 @@ from datetime import datetime
 
 from .config import Worker
 from .engine import Engine
+from .office import office_dict
 from .quota import usage
 from .scheduler import schedule_enabled
 from .store import Project, Store
@@ -148,6 +149,7 @@ def snapshot(engine: Engine, store: Store, now: datetime) -> dict:
         "settings": settings_dict(company, store),
         "counts": counts, "leader": leader, "workers": workers, "links": links,
         "projects": projects,
+        "office": office_dict(engine, store, workers, leader),
         "events": [{"ts": datetime.fromtimestamp(e.ts).strftime("%H:%M:%S"), "kind": e.kind,
                     "message": e.message, "worker_id": e.worker_id} for e in events],
     }
