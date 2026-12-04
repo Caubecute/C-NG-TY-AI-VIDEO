@@ -330,7 +330,7 @@ def test_nav_tabs(ui):
     page.goto(ui.url)
     nav = page.locator("nav.trang-nav")
     names = [t.strip() for t in nav.locator("a").all_inner_texts()]
-    assert names == ["Tổng quan", "Đăng bài", "Tài khoản", "Cài đặt"]
+    assert names == ["Tổng quan", "Văn phòng", "Đăng bài", "Tài khoản", "Cài đặt"]
     sync_api.expect(page.locator("#trang-tong-quan")).to_be_visible(timeout=5000)
     sync_api.expect(page.locator("#truong-nhom")).to_contain_text("Trưởng nhóm")
     assert nav.locator("a[aria-current='page']").inner_text().strip() == "Tổng quan"
