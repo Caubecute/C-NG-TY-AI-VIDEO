@@ -38,6 +38,7 @@
   </div>
   <nav class="trang-nav" aria-label="Các trang">
     <a href="#tong-quan" data-trang="tong-quan">Tổng quan</a>
+    <a href="#van-phong" data-trang="van-phong">Văn phòng</a>
     <a href="#dang-bai" data-trang="dang-bai">Đăng bài<span id="dem-bai-loi" class="dem-loi" hidden></span></a>
     <a href="#tai-khoan" data-trang="tai-khoan">Tài khoản</a>
     <a href="#cai-dat" data-trang="cai-dat">Cài đặt</a>
@@ -81,6 +82,40 @@
         <div class="khung-dau"><h2>NHẬT KÝ <span class="nhat">· mới nhất trên cùng</span></h2></div>
         <ol id="nhat-ky-ds" class="nhat-ky-ds"></ol>
       </section>
+    </div>
+  </div>
+
+  <div id="trang-van-phong" class="trang" hidden>
+    <div class="vp-bo-cuc">
+      <section class="khung vp-khung-canh">
+        <div class="khung-dau">
+          <h2>VĂN PHÒNG</h2>
+          <span class="vp-goi-y">Kéo để xoay · lăn chuột để phóng to · bấm tên để xem</span>
+          <button type="button" id="vp-goc" class="nut nho">Về góc nhìn ban đầu</button>
+        </div>
+        <div id="vp-canh" class="vp-canh"><div class="vp-dang-tai">Đang dựng văn phòng…</div></div>
+      </section>
+      <aside class="vp-cot">
+        <section class="khung vp-giao-khung">
+          <div class="khung-dau"><h2>GIAO VIỆC NHANH CHO CEO</h2></div>
+          <form id="vp-giao" class="vp-giao">
+            <textarea id="vp-yeu-cau" rows="3" aria-label="Yêu cầu" placeholder="Ví dụ: Truyện ma làng quê, giọng kể rùng rợn"></textarea>
+            <div class="vp-giao-hang">
+              <select id="vp-che-do" aria-label="Chế độ">
+                <option value="step">step · duyệt ý tưởng và truyện</option>
+                <option value="final">final · chỉ duyệt video</option>
+                <option value="auto">auto · không duyệt</option>
+              </select>
+              <button type="submit" class="nut chinh">Giao</button>
+            </div>
+          </form>
+          <a id="vp-cho-duyet" class="vp-cho-duyet" href="#tong-quan" hidden></a>
+        </section>
+        <section class="khung vp-nhat-ky-khung">
+          <div class="khung-dau"><h2>NHẬT KÝ SỐNG</h2></div>
+          <ol id="vp-nhat-ky" class="nhat-ky-ds vp-nhat-ky"></ol>
+        </section>
+      </aside>
     </div>
   </div>
 

@@ -7,7 +7,8 @@ const ARM_MS = 3000;           // nút Bỏ chờ bấm lần hai
 const SVG_NS = "http://www.w3.org/2000/svg";
 const BADGE = { claude: "C", codex: "G", chatgpt: "G", gemini: "Ge" };
 const LABEL_MAX = 34;
-const PAGES = ["tong-quan", "dang-bai", "tai-khoan", "cai-dat"];
+const PAGES = ["tong-quan", "van-phong", "dang-bai", "tai-khoan", "cai-dat"];
+const OFFICE_FALLBACK = "Máy/trình duyệt này không hiển thị được 3D";
 const PLATFORM_VI = { youtube: "YouTube", tiktok: "TikTok", facebook: "Facebook", instagram: "Instagram" };
 const POST_STATUS_VI = { cho: "Chờ đăng", dang_tai: "Đang tải lên", da_dang: "Đã đăng", loi: "Lỗi", huy: "Đã hủy" };
 const KIND_VI = { video: "Video dài", short: "Shorts", reel: "Reels", page_video: "Video trên Trang" };
@@ -29,7 +30,8 @@ const ADD_LABEL = { facebook: "Thêm Trang Facebook", instagram: "Thêm tài kho
 
 const state = {
   snap: null,          // ảnh chụp gần nhất từ /api/trang-thai
-  eventsKey: "",
+  eventsKey: {},      // id danh sách nhật ký -> khóa lần vẽ trước
+  office: { mod: null, loading: false, failed: false }, // trang Văn phòng (office.js, tải lười)
   approvals: new Map(), // pid -> {key, el}
   projectRows: new Map(), // pid -> {key, el}
   leader: null,         // khung thẻ trưởng nhóm (dựng một lần)
@@ -245,7 +247,11 @@ function render(snap) {
   drawEdges();
   renderApprovals(snap.projects);
   renderProjects(snap.projects);
-  renderLog(snap.events);
+  renderLog(snap.events, "nhat-ky-ds");
+  renderOfficeSide(snap);
+  if (state.office.mod) {
+    try { state.office.mod.update(snap); } catch (e) { console.error("Lỗi vẽ văn phòng:", e); }
+  }
 }
 
 /* ================================================================ trang (#tong-quan …) */
@@ -264,6 +270,8 @@ function route() {
     else a.removeAttribute("aria-current");
   }
   if (cur === "tong-quan") scheduleEdges();
+  if (cur === "van-phong") ensureOffice();
+  if (state.office.mod) state.office.mod.setActive(cur === "van-phong");
   if (state.snap) refreshPage();
 }
 
@@ -803,11 +811,11 @@ async function openFolder(scope, pid) {
 }
 
 /* ================================================================ nhật ký */
-function renderLog(events) {
+function renderLog(events, listId) {
   const key = JSON.stringify(events);
-  if (key === state.eventsKey) return;
-  state.eventsKey = key;
-  const list = $("nhat-ky-ds");
+  if (key === state.eventsKey[listId]) return;
+  state.eventsKey[listId] = key;
+  const list = $(listId);
   if (!events.length) {
     list.replaceChildren(el("li", "trong-rong", "Chưa có sự kiện."));
     return;
@@ -1334,6 +1342,56 @@ async function submitNewTask(ev) {
   toast("Đã giao việc, dự án #" + out.pid);
 }
 
+/* ================================================================ trang Văn phòng */
+/** Cột phải của Văn phòng (giao việc nhanh, lối tắt chờ duyệt, nhật ký): chạy cả khi không có 3D. */
+function renderOfficeSide(snap) {
+  renderLog(snap.events, "vp-nhat-ky");
+  const n = snap.projects.filter((p) => p.status === "awaiting_approval").length;
+  const link = $("vp-cho-duyet");
+  setText(link, n + " dự án chờ duyệt → xem ở Tổng quan");
+  setHidden(link, n === 0);
+}
+
+async function submitQuickTask(ev) {
+  ev.preventDefault();
+  const form = $("vp-giao");
+  const out = await act(form, "/api/giao", { yeu_cau: $("vp-yeu-cau").value, che_do: $("vp-che-do").value });
+  if (!out) return;
+  $("vp-yeu-cau").value = "";
+  toast("Đã giao việc, dự án #" + out.pid);
+}
+
+function officeFallback(box) {
+  const msg = el("div", "vp-du-phong");
+  const link = el("a", null, "Về Tổng quan");
+  link.href = "#tong-quan";
+  msg.append(el("p", null, OFFICE_FALLBACK), link);
+  box.replaceChildren(msg);
+}
+
+/** Lần đầu mở trang: tải office.js (kéo theo three.js), dựng cảnh. Lỗi → thông báo dự phòng. */
+async function ensureOffice() {
+  const o = state.office;
+  if (o.mod || o.loading || o.failed) return;
+  o.loading = true;
+  const box = $("vp-canh");
+  if (!$("vp-che-do").dataset.daChon && state.snap) $("vp-che-do").value = state.snap.settings.default_mode;
+  try {
+    const mod = await import("/static/office.js");
+    const ok = mod.mount(box, { openDetail, gotoApprovals: () => { location.hash = "#tong-quan"; } });
+    if (!ok) throw new Error("không tạo được WebGL");
+    o.mod = mod;
+    if (state.snap) mod.update(state.snap);
+    mod.setActive(currentPage() === "van-phong");
+  } catch (e) {
+    console.warn("Văn phòng 3D không chạy được:", e);
+    o.failed = true;
+    officeFallback(box);
+  } finally {
+    o.loading = false;
+  }
+}
+
 /* ================================================================ ngăn chi tiết */
 async function openDetail(pid) {
   const seq = ++state.detailSeq;
@@ -1407,6 +1465,9 @@ function init() {
   $("nut-giao").addEventListener("click", openNewTask);
   $("form-giao").addEventListener("submit", submitNewTask);
   $("giao-huy").addEventListener("click", () => $("hop-giao").close());
+  $("vp-giao").addEventListener("submit", submitQuickTask);
+  $("vp-che-do").addEventListener("change", () => { $("vp-che-do").dataset.daChon = "1"; });
+  $("vp-goc").addEventListener("click", () => { if (state.office.mod) state.office.mod.resetView(); });
   $("chi-tiet-dong").addEventListener("click", closeDetail);
   for (const b of document.querySelectorAll("#loc-bai .loc-nut")) {
     b.addEventListener("click", () => setPostFilter(b.dataset.status));
