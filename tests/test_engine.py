@@ -13,7 +13,10 @@ from congty.store import Store
 
 ROOT = Path(__file__).resolve().parents[1]
 COMPANY_SRC = ROOT / "companies" / "video_ai"
-WORKERS_YAML = ROOT / "workers.yaml"
+# Test lõi dùng cấu hình 3 AI cũ để kiểm tra chuyển việc giữa nhiều thợ (cấu hình thật chỉ còn Claude + Gemini).
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+WORKERS_YAML = FIXTURES / "workers_3_ai.yaml"
+COMPANY_YAML = FIXTURES / "company_3_ai.yaml"
 
 IDEAS = """1. **Ngôi nhà bỏ hoang**
    - Tóm tắt: Một ngôi nhà không ai dám vào.
@@ -144,6 +147,7 @@ class Clock:
 def env(tmp_path, monkeypatch):
     cdir = tmp_path / "video_ai"
     shutil.copytree(COMPANY_SRC, cdir)
+    shutil.copy(COMPANY_YAML, cdir / "company.yaml")
     for d in DEFAULT_OUTPUTS:
         p = cdir / "prompts" / f"{d}.md"
         p.write_text(f"[[DEPT:{d}]]\n" + p.read_text(encoding="utf-8"), encoding="utf-8")

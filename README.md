@@ -1,6 +1,6 @@
 # congty - Công ty AI làm video truyện tiếng Việt
 
-Chương trình dòng lệnh điều phối các AI (Claude, ChatGPT, Gemini) viết truyện và dựng video ngắn/dài.
+Chương trình dòng lệnh dùng Claude làm bộ não (trưởng nhóm, ý tưởng, viết truyện, kịch bản) và Gemini lo phần dựng video, ra video truyện ngắn/dài.
 
 - Cài đặt và cách dùng (tiếng Việt, cho Windows): [HUONG_DAN.md](HUONG_DAN.md)
 - Bảng điều khiển trên trình duyệt (cục bộ, tiếng Việt): chạy `congty --company companies/video_ai bang-dieu-khien`, xem [HUONG_DAN.md](HUONG_DAN.md#8-bảng-điều-khiển)

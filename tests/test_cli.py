@@ -17,7 +17,9 @@ def cenv(tmp_path, monkeypatch):
     monkeypatch.setattr(notify, "show_toast", lambda title, msg: None)
     cdir = tmp_path / "companies" / "video_ai"
     shutil.copytree(ROOT / "companies" / "video_ai", cdir)
-    shutil.copy(ROOT / "workers.yaml", tmp_path / "workers.yaml")
+    fx = Path(__file__).resolve().parent / "fixtures"  # cấu hình 3 AI cũ (xem test_engine)
+    shutil.copy(fx / "company_3_ai.yaml", cdir / "company.yaml")
+    shutil.copy(fx / "workers_3_ai.yaml", tmp_path / "workers.yaml")
     for d in DEFAULT_OUTPUTS:
         p = cdir / "prompts" / f"{d}.md"
         p.write_text(f"[[DEPT:{d}]]\n" + p.read_text(encoding="utf-8"), encoding="utf-8")

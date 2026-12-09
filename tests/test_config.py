@@ -24,9 +24,17 @@ def test_load_real_video_company():
 
 def test_load_workers():
     workers = load_workers(ROOT / "workers.yaml")
-    assert set(workers) == {"claude1", "chatgpt1", "gemini1"}
-    assert workers["chatgpt1"].command == ["codex", "exec", "--skip-git-repo-check", "-"]
+    assert set(workers) == {"claude1", "gemini1"}  # không còn ChatGPT
+    assert workers["claude1"].kind == "claude"
     assert workers["gemini1"].kind == "gemini"
+
+
+def test_claude_is_the_brain_gemini_directs_video():
+    company = load_company(ROOT / "companies" / "video_ai")
+    by = {d.id: d.workers for d in company.departments}
+    assert company.leader == "claude1"
+    assert by["y_tuong"] == by["content"] == by["tao_noi_dung"] == ["claude1"]
+    assert by["dao_dien"] == ["gemini1", "claude1"]
 
 
 def _make_company(tmp_path, dept_workers=("claude1",), prompt="p.md", pipeline=None):
