@@ -463,3 +463,10 @@ def test_cli_done_project_is_queued_for_auto_post_accounts(cenv, capsys):
     assert "done" in capsys.readouterr().out
     with Store(cenv / "congty.db") as store:
         assert [(p.account_id, p.file) for p in list_posts(store)] == [(a.id, "video/ban_dai.mp4")]
+
+
+def test_ten_mien_flag_parses():
+    a = cli.build_parser().parse_args(
+        ["--company", "x", "phuc-vu", "--ten-mien", "congty.tenmien.com"])
+    assert a.ten_mien == ["congty.tenmien.com"]
+    assert cli.build_parser().parse_args(["--company", "x", "phuc-vu"]).ten_mien == []

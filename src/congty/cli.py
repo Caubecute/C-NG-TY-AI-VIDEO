@@ -56,6 +56,9 @@ def build_parser() -> argparse.ArgumentParser:
                       ("bang-dieu-khien", "như phuc-vu và tự mở bảng điều khiển trên trình duyệt")):
         sp = sub.add_parser(name, help=hlp)
         sp.add_argument("--cong", type=_port, default=8765, help="cổng của bảng điều khiển (mặc định 8765)")
+        sp.add_argument("--ten-mien", action="append", default=[], metavar="TEN_MIEN",
+                        help="tên miền Cloudflare Tunnel được phép mở bảng điều khiển từ xa, "
+                             "ví dụ congty.tenmien.com (cần bật Cloudflare Access)")
         sp.add_argument("--khong-web", action="store_true", help="không bật bảng điều khiển")
     m = sub.add_parser("mo", help="mở thư mục dự án")
     m.add_argument("pid", type=int)
@@ -126,7 +129,8 @@ def _run(args, runner, clock, serve_stop=None) -> int:
         # Kiểm tra cổng trước mọi việc khác (khóa, kiểm tra môi trường).
         try:
             server = make_server(company, workers, db, wake, port=args.cong,
-                                 clock=clock or datetime.now)
+                                 clock=clock or datetime.now,
+                                 remote_hosts=tuple(args.ten_mien))
         except OSError as exc:
             if not _port_busy(exc):
                 raise
@@ -216,6 +220,8 @@ def _dispatch(args, engine: Engine, store: Store, locked: bool,
             start_in_thread(server)
             url = f"http://127.0.0.1:{server.server_address[1]}"
             print(f"Bảng điều khiển: {url}")
+            for name in getattr(args, "ten_mien", []):
+                print(f"Mở từ xa qua Cloudflare Tunnel: https://{name}")
             if cmd == "bang-dieu-khien":
                 webbrowser.open(url)
         print("Đang phục vụ theo lịch. Nhấn Ctrl+C để dừng.")

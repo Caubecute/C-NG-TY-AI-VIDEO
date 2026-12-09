@@ -339,3 +339,62 @@ Video TikTok đăng ở chế độ riêng tư thường **không có liên kế
 - **Nội dung**: chỉ làm truyện gốc hoặc phóng tác truyện dân gian không còn bản quyền. Không yêu cầu chép truyện của người khác. Trưởng nhóm sẽ trả về những bản có dấu hiệu chép.
 - Nếu gặp lỗi (dự án ở trạng thái "lỗi"), chạy `trang-thai` để xem nhật ký, sửa nguyên nhân rồi chạy `thu-lai <số>`. Các bước đã xong được giữ nguyên, chỉ làm tiếp từ bước bị lỗi. (`chay` chỉ chạy tiếp các dự án đang chạy dở hoặc chờ hạn mức, không động tới dự án lỗi.)
 - Chương trình dùng thông báo Windows (góc phải màn hình) đứng tên Windows PowerShell, tiêu đề "Công ty AI".
+
+## 14. Mở bảng điều khiển từ xa (điện thoại, máy khác) qua Cloudflare Tunnel
+
+Chương trình vẫn chạy trên máy Windows của bạn. Cloudflare Tunnel mở một đường vào riêng từ tên miền của bạn (ví dụ `https://congty.tenmien.com`) tới bảng điều khiển ở `127.0.0.1:8765`, không cần mở cổng modem. **Máy phải đang bật và đang chạy `phuc-vu`** thì mới vào được.
+
+Bảng điều khiển **không có mật khẩu** (ai vào được là giao việc, đăng bài lên kênh của bạn được). Vì vậy bắt buộc phải có **Cloudflare Access** (trang đăng nhập của Cloudflare, gửi mã về email của bạn). Để chắc chắn, chương trình từ chối mọi yêu cầu đi qua tên miền mà không có dấu của Access và báo "Chưa bật Cloudflare Access".
+
+**Không dùng Cloudflare Workers/Pages cho chương trình này.** Nếu trước đó bạn đã nối repo GitHub với một dự án Workers (ví dụ `congtyaivideo`), hãy xóa dự án đó (Workers & Pages → chọn dự án → Settings → Delete) hoặc ngắt kết nối Git, để nó thôi báo "build failed" mỗi lần có code mới.
+
+### Cần có
+
+- Tài khoản Cloudflare và **một tên miền đã thêm vào Cloudflare** (Tunnel cần tên miền riêng; địa chỉ `*.workers.dev` không dùng được).
+- Lần đầu vào **Zero Trust** Cloudflare sẽ hỏi tên nhóm (team name) và gói: chọn gói **Free**.
+
+### Bước 1. Bật đăng nhập bằng mã email (làm trước, một lần)
+
+Zero Trust → **Integrations → Identity providers** (tên menu có thể khác chút theo thời điểm) → **Add new** → **One-time PIN**. Không có bước này thì Access không gửi mã đăng nhập.
+
+### Bước 2. Tạo ứng dụng Access (khóa cửa trước khi mở đường)
+
+Zero Trust → **Access → Applications** → **Add an application** → **Self-hosted**:
+
+- **Domain**: tên miền con bạn sẽ dùng, ví dụ `congty` + `tenmien.com`.
+- **Policy**: Action **Allow**, Include **Emails**: email của bạn (thêm email người khác nếu muốn cho họ vào).
+- **Session duration**: tùy bạn, ví dụ 24 giờ hoặc 1 tuần.
+- Lưu lại.
+
+### Bước 3. Tạo Tunnel và cài vào máy Windows
+
+1. Cloudflare → **Networking → Tunnels** (hoặc Zero Trust → Networks → Tunnels) → **Create a tunnel** → loại **Cloudflared** → đặt tên, ví dụ `may-congty`.
+2. Màn hình cài đặt chọn **Windows**, tải `cloudflared`, rồi mở **PowerShell bằng quyền Administrator** và dán đúng lệnh Cloudflare hiện ra, dạng:
+   `cloudflared.exe service install <MÃ-TUNNEL-DÀI>`
+   Lệnh này cài Tunnel thành dịch vụ Windows, tự chạy khi bật máy. **Mã tunnel là bí mật**, đừng gửi cho ai.
+3. Thêm **Published application** (route) cho tunnel:
+   - **Subdomain / Domain**: đúng tên miền ở bước 2 (ví dụ `congty.tenmien.com`).
+   - **Service**: Type **HTTP**, URL `127.0.0.1:8765`.
+   - Lưu.
+
+### Bước 4. Cho chương trình nhận tên miền đó
+
+Chạy `phuc-vu` (hoặc `bang-dieu-khien`) kèm `--ten-mien`:
+
+`congty --company companies/video_ai phuc-vu --ten-mien congty.tenmien.com`
+
+Nếu dùng Task Scheduler (mục 7), thêm `--ten-mien congty.tenmien.com` vào cuối ô **Arguments**. Nếu đổi `--cong`, nhớ đổi URL của Tunnel cho khớp.
+
+### Bước 5. Thử
+
+Trên điện thoại (tắt Wi-Fi nhà để chắc là đi qua mạng ngoài), mở `https://congty.tenmien.com`. Cloudflare hiện trang đăng nhập → nhập email → nhập mã gửi về mail → thấy bảng điều khiển.
+
+- Báo **"Chưa bật Cloudflare Access"**: ứng dụng Access ở bước 2 chưa đúng tên miền. Sửa lại cho khớp từng chữ.
+- Báo **"Host không hợp lệ"**: quên `--ten-mien` hoặc gõ sai tên miền ở bước 4.
+- Lỗi 502 / 1033 của Cloudflare: máy đang tắt, `phuc-vu` chưa chạy, hoặc dịch vụ cloudflared chưa chạy (mở **Services** của Windows, tìm *Cloudflared agent*, bấm Start).
+
+### Làm được và chưa làm được khi ở xa
+
+- Được: xem sơ đồ, văn phòng 3D, nhật ký; giao việc; duyệt / trả lại / bỏ dự án; xem video; đăng bài; chỉnh cài đặt.
+- Chưa: **kết nối tài khoản mạng xã hội mới** (YouTube, TikTok, Facebook, Instagram), vì các hãng chỉ trả kết quả đăng nhập về `127.0.0.1` trên chính máy chạy chương trình. Việc này làm một lần ngay trên máy.
+- Nút **Mở thư mục** mở thư mục trên máy Windows, không mở trên điện thoại.

@@ -369,3 +369,58 @@ def test_tai_khoan_locked_secrets_503_says_retry(srv_tk, monkeypatch):
     st, h, b = req(e, "GET", "/api/tai-khoan")
     msg = json.loads(b)["loi"]
     assert st == 503 and "đang bị chương trình khác giữ" in msg and "xóa" not in msg.lower()
+
+
+# ---------------------------------------------------------------- Cloudflare Tunnel (--ten-mien)
+TUNNEL = "congty.tenmien.com"
+CF = {"Host": TUNNEL, "Cf-Access-Jwt-Assertion": "jwt-cua-cloudflare"}
+
+
+@pytest.fixture
+def tsrv(env):
+    wake = threading.Event()
+    server = make_server(env.company, env.workers, env.store.db_path, wake, port=0,
+                         clock=env.clock, remote_hosts=(" CongTy.TenMien.com ",))
+    start_in_thread(server)
+    env.wake = wake
+    env.port = server.server_address[1]
+    yield env
+    server.shutdown()
+    server.server_close()
+
+
+def test_tunnel_host_needs_flag(srv):
+    # không khai báo --ten-mien: tên miền lạ vẫn bị chặn như cũ, kể cả có dấu Access
+    assert req(srv, "GET", "/api/trang-thai", headers=CF)[0] == 421
+
+
+def test_tunnel_host_with_access_works(tsrv):
+    assert req(tsrv, "GET", "/", headers=CF)[0] == 200
+    assert req(tsrv, "GET", "/api/trang-thai", headers=CF)[0] == 200
+    st, h, b = req(tsrv, "POST", "/api/giao", {"yeu_cau": "truyện ma", "che_do": "step"},
+                   headers={**CF, "Origin": f"https://{TUNNEL}"})
+    assert st == 200, b
+    # máy cục bộ vẫn dùng được như cũ
+    assert req(tsrv, "GET", "/api/trang-thai")[0] == 200
+
+
+def test_tunnel_without_access_is_refused(tsrv):
+    st, h, b = req(tsrv, "GET", "/api/trang-thai", headers={"Host": TUNNEL})
+    assert st == 403 and "Cloudflare Access" in json.loads(b)["loi"]
+    assert req(tsrv, "GET", "/", headers={"Host": TUNNEL, "Cf-Access-Jwt-Assertion": " "})[0] == 403
+    assert req(tsrv, "POST", "/api/giao", {"yeu_cau": "x"}, headers={"Host": TUNNEL})[0] == 403
+
+
+def test_tunnel_foreign_origin_rejected(tsrv):
+    for origin in (f"http://{TUNNEL}", "https://evil.example", f"https://{TUNNEL}.evil.example"):
+        st, h, b = req(tsrv, "POST", "/api/giao", {"yeu_cau": "x"}, headers={**CF, "Origin": origin})
+        assert st == 403, origin
+
+
+def test_tunnel_cannot_start_oauth(tsrv):
+    st, h, b = req(tsrv, "GET", "/oauth/youtube/bat-dau", headers=CF)
+    assert st == 403 and "trên máy" in b.decode("utf-8")
+    st, h, b = req(tsrv, "POST", "/oauth/chon", raw=b"a=1",
+                   headers={**CF, "Origin": f"https://{TUNNEL}",
+                            "Content-Type": "application/x-www-form-urlencoded"})
+    assert st == 403

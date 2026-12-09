@@ -1,4 +1,4 @@
-"""Máy chủ bảng điều khiển cục bộ (chỉ 127.0.0.1). Chạy trong tiến trình `phuc-vu`.
+"""Máy chủ bảng điều khiển cục bộ (chỉ 127.0.0.1; mở từ xa qua Cloudflare Tunnel bằng --ten-mien). Chạy trong tiến trình `phuc-vu`.
 Handler không bao giờ chạy engine: chỉ đổi trạng thái qua `Actions` rồi đánh thức vòng phục vụ."""
 from __future__ import annotations
 
@@ -138,10 +138,20 @@ class _Server(ThreadingHTTPServer):
             pass
 
 
+ACCESS_HEADER = "Cf-Access-Jwt-Assertion"
+NO_ACCESS_MSG = ("Chưa bật Cloudflare Access cho tên miền này: bảng điều khiển không có mật khẩu, "
+                 "nên chỉ mở qua Tunnel khi đã có Access (xem HUONG_DAN.md mục 14)")
+REMOTE_OAUTH_MSG = ("Kết nối tài khoản mạng xã hội chỉ làm được ngay trên máy chạy congty "
+                    "(mở http://127.0.0.1:8765 trên máy đó).")
+
+
 def make_server(company, workers, db_path: Path, wake: threading.Event,
                 host: str = "127.0.0.1", port: int = 8765,
-                clock=datetime.now, secrets_path: Path | None = None) -> ThreadingHTTPServer:
+                clock=datetime.now, secrets_path: Path | None = None,
+                remote_hosts: tuple[str, ...] = ()) -> ThreadingHTTPServer:
     db_path = Path(db_path)
+    # Tên miền đi qua Cloudflare Tunnel (`--ten-mien`), ví dụ "congty.tenmien.com".
+    remote = frozenset(h.strip().lower() for h in remote_hosts if h and h.strip())
     lock = threading.Lock()  # dùng chung cho mọi request (Actions)
 
     class Handler(BaseHTTPRequestHandler):
@@ -152,8 +162,22 @@ def make_server(company, workers, db_path: Path, wake: threading.Event,
             port = self.server.server_address[1]
             return {f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}"}
 
+        def _is_remote(self) -> bool:
+            """Yêu cầu tới qua Cloudflare Tunnel (Host là tên miền đã khai báo bằng --ten-mien)."""
+            return (self.headers.get("Host") or "").lower() in remote
+
+        def _origins(self) -> set[str]:
+            return ({f"http://{h}" for h in self._hosts()} | {f"https://{h}" for h in remote})
+
         def _host_ok(self) -> bool:
-            """Chặn DNS rebinding: chỉ nhận Host là địa chỉ cục bộ đúng cổng."""
+            """Chặn DNS rebinding: chỉ nhận Host là địa chỉ cục bộ đúng cổng, hoặc tên miền
+            Tunnel đã khai báo. Qua Tunnel thì bắt buộc có dấu của Cloudflare Access (chốt an
+            toàn khi quên bật Access; việc xác thực người dùng là do Access làm)."""
+            if self._is_remote():
+                if not (self.headers.get(ACCESS_HEADER) or "").strip():
+                    self._err(403, NO_ACCESS_MSG)
+                    return False
+                return True
             if (self.headers.get("Host") or "").lower() not in self._hosts():
                 self._err(421, "Host không hợp lệ")
                 return False
@@ -348,6 +372,9 @@ def make_server(company, workers, db_path: Path, wake: threading.Event,
                 return self._guard(f)
             if path.startswith("/tep/"):
                 return self._guard(lambda store, engine, actions: self._file(store, engine, path))
+            if path.startswith("/oauth/") and self._is_remote():
+                return self._page(403, "Kết nối tài khoản trên máy",
+                                  [REMOTE_OAUTH_MSG], error=True)
             if path.startswith("/oauth/"):
                 return self._oauth_get(path)
             self._err(404, "Không tìm thấy")
@@ -510,9 +537,11 @@ def make_server(company, workers, db_path: Path, wake: threading.Event,
             if not self._host_ok():
                 return
             origin = self.headers.get("Origin")
-            if origin is not None and origin.lower() not in {f"http://{h}" for h in self._hosts()}:
+            if origin is not None and origin.lower() not in self._origins():
                 return self._err(403, "Nguồn gửi không hợp lệ")
             path = urlsplit(self.path).path
+            if path == "/oauth/chon" and self._is_remote():
+                return self._err(403, REMOTE_OAUTH_MSG)
             if path == "/oauth/chon":  # biểu mẫu cùng nguồn: nơi DUY NHẤT nhận form-urlencoded
                 # form HTML gửi được từ mọi trang: bắt buộc bằng chứng cùng nguồn
                 # (Origin đúng — đã kiểm ở trên — hoặc, khi thiếu Origin, Sec-Fetch-Site)
