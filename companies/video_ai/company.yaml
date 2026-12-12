@@ -8,7 +8,7 @@ departments:
   - id: y_tuong
     name: "Phòng Ý tưởng"
     prompt_file: y_tuong.md
-    workers: [chatgpt1, gemini1]
+    workers: [claude1]
     output_file: y_tuong.md
     criteria:
       - "Có từ 5 đến 10 ý tưởng, mỗi ý có tóm tắt và lý do hút người xem"
@@ -18,7 +18,7 @@ departments:
   - id: content
     name: "Phòng Content"
     prompt_file: content.md
-    workers: [chatgpt1, gemini1]
+    workers: [claude1]
     output_file: truyen.md
     criteria:
       - "Truyện dài từ 1500 đến 4500 từ, đúng khung thời lượng"
@@ -29,7 +29,7 @@ departments:
   - id: tao_noi_dung
     name: "Phòng Tạo nội dung"
     prompt_file: tao_noi_dung.md
-    workers: [gemini1, chatgpt1]
+    workers: [claude1]
     output_file: kich_ban.md
     criteria:
       - "Chia thành các phần '## Phần N', mỗi phần 150 đến 450 từ"
@@ -39,7 +39,7 @@ departments:
   - id: dao_dien
     name: "Phòng Đạo diễn"
     prompt_file: dao_dien.md
-    workers: [gemini1, chatgpt1]
+    workers: [gemini1, claude1]   # Gemini lo phần dựng; hết hạn mức thì Claude làm thay
     output_file: dao_dien.json
     criteria:
       - "Chỉ trả về JSON hợp lệ với đủ ba khóa voice, rate, mood"

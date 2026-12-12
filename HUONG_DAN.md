@@ -2,7 +2,7 @@
 
 ## 1. Chương trình này là gì?
 
-Đây là một "công ty AI" làm video truyện tiếng Việt. Bạn giao một yêu cầu (ví dụ: "truyện ma về trường học ban đêm"), các "phòng ban" lần lượt làm việc: Ý tưởng, Content (viết truyện), Tạo nội dung (chia kịch bản, soạn tiêu đề và hashtag), Đạo diễn (chọn giọng đọc), rồi dựng video. Mỗi phòng do một AI (Claude, ChatGPT hoặc Gemini) làm; Claude đóng vai trưởng nhóm, kiểm tra chất lượng và trả về làm lại nếu chưa đạt.
+Đây là một "công ty AI" làm video truyện tiếng Việt. Bạn giao một yêu cầu (ví dụ: "truyện ma về trường học ban đêm"), các "phòng ban" lần lượt làm việc: Ý tưởng, Content (viết truyện), Tạo nội dung (chia kịch bản, soạn tiêu đề và hashtag), Đạo diễn (chọn giọng đọc), rồi dựng video. Claude là bộ não: vừa làm trưởng nhóm (kiểm tra chất lượng, trả về làm lại nếu chưa đạt) vừa làm ba phòng viết (Ý tưởng, Content, Tạo nội dung). Gemini lo Phòng Đạo diễn, tức phần dựng video (chọn giọng đọc, tốc độ, loại gameplay, nhạc nền); khi Gemini hết hạn mức thì Claude làm thay.
 
 Kết quả nằm trong thư mục `companies/video_ai/du_an/<ngày>_<tên-truyện>/`: truyện, kịch bản, nội dung đăng bài (`dang_bai.md`) và thư mục `video/` gồm một video dài (`ban_dai.mp4`) và nhiều video ngắn (`phan_01.mp4`, `phan_02.mp4`, ...).
 
@@ -16,12 +16,11 @@ Kết quả nằm trong thư mục `companies/video_ai/du_an/<ngày>_<tên-truy�
    `pip install -e . edge-tts`
    Kiểm tra bằng `congty --help` (hoặc `python -m congty --help`).
 
-## 3. Cài và đăng nhập ba công cụ AI
+## 3. Cài và đăng nhập hai công cụ AI
 
-Cần ba chương trình dòng lệnh. Làm theo hướng dẫn chính thức của từng hãng để cài, rồi đăng nhập tài khoản của bạn:
+Cần hai chương trình dòng lệnh. Làm theo hướng dẫn chính thức của từng hãng để cài, rồi đăng nhập tài khoản của bạn:
 
 - **Claude Code** (lệnh `claude`)
-- **Codex CLI** của ChatGPT (lệnh `codex`)
 - **Gemini CLI** (lệnh `gemini`)
 
 Kiểm tra từng cái chạy được: mở PowerShell, gõ lệnh (ví dụ `claude`), nhập một câu ngắn như "xin chào" và xem nó có trả lời không. Nếu nó đòi đăng nhập thì đăng nhập xong rồi thử lại.
@@ -32,22 +31,22 @@ File `workers.yaml` ở thư mục gốc khai báo cách gọi từng AI (dòng 
 
 `echo "Viết một câu chào" | claude -p --output-format text`
 
-Nếu nó in ra câu trả lời là đúng. Nếu báo lỗi tham số, xem `claude --help` (hoặc `codex exec --help`, `gemini --help`) rồi sửa dòng `command` cho khớp. Chương trình gửi nội dung yêu cầu qua đầu vào chuẩn (stdin).
+Nếu nó in ra câu trả lời là đúng. Nếu báo lỗi tham số, xem `claude --help` (hoặc `gemini --help`) rồi sửa dòng `command` cho khớp. Chương trình gửi nội dung yêu cầu qua đầu vào chuẩn (stdin).
 
 ### Dùng tài khoản thứ hai (tùy chọn)
 
 Thêm một thợ mới trong `workers.yaml`, chép khối của thợ cũ, đổi `id`, và thêm `env` để dùng thư mục đăng nhập khác, ví dụ:
 
 ```yaml
-  - id: chatgpt2
-    kind: codex
-    label: "ChatGPT tài khoản 2"
-    command: ["codex", "exec", "--skip-git-repo-check", "-"]
+  - id: claude2
+    kind: claude
+    label: "Claude tài khoản 2"
+    command: ["claude", "-p", "--output-format", "text"]
     env:
-      CODEX_HOME: "C:\\Users\\Ban\\.codex2"
+      CLAUDE_CONFIG_DIR: "C:\\Users\\Ban\\.claude2"
 ```
 
-Đăng nhập tài khoản đó một lần với cùng biến môi trường, rồi thêm `chatgpt2` vào danh sách `workers` của phòng ban trong `companies/video_ai/company.yaml`.
+Đăng nhập tài khoản đó một lần với cùng biến môi trường, rồi thêm `claude2` vào danh sách `workers` của phòng ban trong `companies/video_ai/company.yaml` (ví dụ `workers: [claude1, claude2]` để khi tài khoản 1 hết hạn mức thì tài khoản 2 làm tiếp).
 
 ## 4. Thêm video gameplay
 
@@ -175,7 +174,7 @@ Bấm **Văn phòng** trên thanh chọn trang. Trang này cho thấy cùng côn
 - Có thêm **Xưởng video**, **Phòng họp CEO** và **Góc nghỉ**.
 - Phòng lấy theo file cấu hình công ty, nên công ty khác có phòng của công ty đó.
 
-**Nhân vật:** mỗi AI là một nhân vật. Màu cam đất là Claude, xanh lá là ChatGPT, xanh dương là Gemini.
+**Nhân vật:** mỗi AI là một nhân vật. Màu cam đất là Claude, xanh dương là Gemini.
 - **Đang làm:** đứng ở bàn trong phòng đang làm, nhún nhẹ. Nhãn trên đầu ghi việc đang làm và thời gian đã chạy.
 - **Rảnh tay:** ngồi ở Góc nghỉ. Riêng Claude (CEO) ngồi ở Phòng họp CEO, khi chấm bài của phòng nào thì đi sang phòng đó.
 - **Hết hạn mức:** nằm ngủ, mờ đi, nhãn ghi giờ mở lại.
@@ -340,3 +339,62 @@ Video TikTok đăng ở chế độ riêng tư thường **không có liên kế
 - **Nội dung**: chỉ làm truyện gốc hoặc phóng tác truyện dân gian không còn bản quyền. Không yêu cầu chép truyện của người khác. Trưởng nhóm sẽ trả về những bản có dấu hiệu chép.
 - Nếu gặp lỗi (dự án ở trạng thái "lỗi"), chạy `trang-thai` để xem nhật ký, sửa nguyên nhân rồi chạy `thu-lai <số>`. Các bước đã xong được giữ nguyên, chỉ làm tiếp từ bước bị lỗi. (`chay` chỉ chạy tiếp các dự án đang chạy dở hoặc chờ hạn mức, không động tới dự án lỗi.)
 - Chương trình dùng thông báo Windows (góc phải màn hình) đứng tên Windows PowerShell, tiêu đề "Công ty AI".
+
+## 14. Mở bảng điều khiển từ xa (điện thoại, máy khác) qua Cloudflare Tunnel
+
+Chương trình vẫn chạy trên máy Windows của bạn. Cloudflare Tunnel mở một đường vào riêng từ tên miền của bạn (ví dụ `https://congty.tenmien.com`) tới bảng điều khiển ở `127.0.0.1:8765`, không cần mở cổng modem. **Máy phải đang bật và đang chạy `phuc-vu`** thì mới vào được.
+
+Bảng điều khiển **không có mật khẩu** (ai vào được là giao việc, đăng bài lên kênh của bạn được). Vì vậy bắt buộc phải có **Cloudflare Access** (trang đăng nhập của Cloudflare, gửi mã về email của bạn). Để chắc chắn, chương trình từ chối mọi yêu cầu đi qua tên miền mà không có dấu của Access và báo "Chưa bật Cloudflare Access".
+
+**Không dùng Cloudflare Workers/Pages cho chương trình này.** Nếu trước đó bạn đã nối repo GitHub với một dự án Workers (ví dụ `congtyaivideo`), hãy xóa dự án đó (Workers & Pages → chọn dự án → Settings → Delete) hoặc ngắt kết nối Git, để nó thôi báo "build failed" mỗi lần có code mới.
+
+### Cần có
+
+- Tài khoản Cloudflare và **một tên miền đã thêm vào Cloudflare** (Tunnel cần tên miền riêng; địa chỉ `*.workers.dev` không dùng được).
+- Lần đầu vào **Zero Trust** Cloudflare sẽ hỏi tên nhóm (team name) và gói: chọn gói **Free**.
+
+### Bước 1. Bật đăng nhập bằng mã email (làm trước, một lần)
+
+Zero Trust → **Integrations → Identity providers** (tên menu có thể khác chút theo thời điểm) → **Add new** → **One-time PIN**. Không có bước này thì Access không gửi mã đăng nhập.
+
+### Bước 2. Tạo ứng dụng Access (khóa cửa trước khi mở đường)
+
+Zero Trust → **Access → Applications** → **Add an application** → **Self-hosted**:
+
+- **Domain**: tên miền con bạn sẽ dùng, ví dụ `congty` + `tenmien.com`.
+- **Policy**: Action **Allow**, Include **Emails**: email của bạn (thêm email người khác nếu muốn cho họ vào).
+- **Session duration**: tùy bạn, ví dụ 24 giờ hoặc 1 tuần.
+- Lưu lại.
+
+### Bước 3. Tạo Tunnel và cài vào máy Windows
+
+1. Cloudflare → **Networking → Tunnels** (hoặc Zero Trust → Networks → Tunnels) → **Create a tunnel** → loại **Cloudflared** → đặt tên, ví dụ `may-congty`.
+2. Màn hình cài đặt chọn **Windows**, tải `cloudflared`, rồi mở **PowerShell bằng quyền Administrator** và dán đúng lệnh Cloudflare hiện ra, dạng:
+   `cloudflared.exe service install <MÃ-TUNNEL-DÀI>`
+   Lệnh này cài Tunnel thành dịch vụ Windows, tự chạy khi bật máy. **Mã tunnel là bí mật**, đừng gửi cho ai.
+3. Thêm **Published application** (route) cho tunnel:
+   - **Subdomain / Domain**: đúng tên miền ở bước 2 (ví dụ `congty.tenmien.com`).
+   - **Service**: Type **HTTP**, URL `127.0.0.1:8765`.
+   - Lưu.
+
+### Bước 4. Cho chương trình nhận tên miền đó
+
+Chạy `phuc-vu` (hoặc `bang-dieu-khien`) kèm `--ten-mien`:
+
+`congty --company companies/video_ai phuc-vu --ten-mien congty.tenmien.com`
+
+Nếu dùng Task Scheduler (mục 7), thêm `--ten-mien congty.tenmien.com` vào cuối ô **Arguments**. Nếu đổi `--cong`, nhớ đổi URL của Tunnel cho khớp.
+
+### Bước 5. Thử
+
+Trên điện thoại (tắt Wi-Fi nhà để chắc là đi qua mạng ngoài), mở `https://congty.tenmien.com`. Cloudflare hiện trang đăng nhập → nhập email → nhập mã gửi về mail → thấy bảng điều khiển.
+
+- Báo **"Chưa bật Cloudflare Access"**: ứng dụng Access ở bước 2 chưa đúng tên miền. Sửa lại cho khớp từng chữ.
+- Báo **"Host không hợp lệ"**: quên `--ten-mien` hoặc gõ sai tên miền ở bước 4.
+- Lỗi 502 / 1033 của Cloudflare: máy đang tắt, `phuc-vu` chưa chạy, hoặc dịch vụ cloudflared chưa chạy (mở **Services** của Windows, tìm *Cloudflared agent*, bấm Start).
+
+### Làm được và chưa làm được khi ở xa
+
+- Được: xem sơ đồ, văn phòng 3D, nhật ký; giao việc; duyệt / trả lại / bỏ dự án; xem video; đăng bài; chỉnh cài đặt.
+- Chưa: **kết nối tài khoản mạng xã hội mới** (YouTube, TikTok, Facebook, Instagram), vì các hãng chỉ trả kết quả đăng nhập về `127.0.0.1` trên chính máy chạy chương trình. Việc này làm một lần ngay trên máy.
+- Nút **Mở thư mục** mở thư mục trên máy Windows, không mở trên điện thoại.
