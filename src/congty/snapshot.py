@@ -3,10 +3,12 @@ from __future__ import annotations
 
 import math
 from datetime import datetime
+from pathlib import Path
 
-from .config import Worker
+from .config import Step, Worker
 from .engine import Engine
-from .office import office_dict
+from .office import MAX_OFFICE_PROJECTS, OFFICE_STATUSES, current_step, office_dict
+from .plugins.video.batch import read_batch
 from .quota import usage
 from .scheduler import schedule_enabled
 from .store import Project, Store
@@ -51,8 +53,7 @@ def settings_dict(company, store: Store) -> dict:
     }
 
 
-def _waiting(engine: Engine, pid: int) -> str:
-    pend = engine.pending_step(pid)
+def _waiting(engine: Engine, pend: tuple[str, str] | None) -> str:
     if pend is None:
         return "chờ duyệt"
     step_id, kind = pend
@@ -98,13 +99,19 @@ def _others(engine: Engine) -> list[str]:
         return []
 
 
-def project_dict(engine: Engine, p: Project) -> dict:
+def project_dict(engine: Engine, p: Project, stage: Step | None = None) -> dict:
     waiting = p.status == "awaiting_approval"
     pend = engine.pending_step(p.id) if waiting else None
+    progress = None
+    if stage and stage.plugin == "video" and p.folder:
+        data = read_batch(Path(p.folder)).get("progress")
+        if isinstance(data, dict) and all(isinstance(data.get(k), int) for k in ("done", "total")):
+            progress = data
     return {
+        "stage": stage.id if stage else None, "video": progress, "error": p.error,
         "id": p.id, "title": p.title, "request": p.request, "status": p.status,
         "status_vi": STATUS_VI.get(p.status, p.status), "mode": p.mode,
-        "waiting": _waiting(engine, p.id) if waiting else None,
+        "waiting": _waiting(engine, pend) if waiting else None,
         "pending": {"step": pend[0], "kind": pend[1]} if pend else None,
         "folder": p.folder}
 
@@ -135,12 +142,31 @@ def snapshot(engine: Engine, store: Store, now: datetime) -> dict:
             links.append({"from": "leader", "to": e.worker_id, "label": e.message,
                           "state": "bao_cao"})
 
-    mine = [p for p in store.list_projects() if p.company_id == company.id]
-    projects = []
-    for p in sorted(mine, key=lambda p: p.id, reverse=True)[:MAX_PROJECTS]:
-        projects.append(project_dict(engine, p))
+    # Dùng chung dữ liệu cho bảng và văn phòng. Giữ cả dự án đang xử lý
+    # dù đã có nhiều dự án mới hơn hoàn tất.
+    recent = store.company_projects(company.id, latest=MAX_PROJECTS)
+    live = store.company_projects(company.id, OFFICE_STATUSES, latest=MAX_OFFICE_PROJECTS)
+    mine = {p.id: p for p in [*recent, *live]}
+    active = [pid for pid, p in mine.items() if p.status in OFFICE_STATUSES]
+    states = store.step_states(active)
+    stages = {pid: current_step(engine, pid, state) for pid, state in states.items()}
+    projects = [project_dict(engine, mine[pid], stages.get(pid))
+                for pid in sorted(mine, reverse=True)]
+    depts_by_id = {d.id: d.name.removeprefix("Phòng ") for d in company.departments}
+    pipeline = [{"id": s.id, "label": depts_by_id.get(s.department, s.plugin or s.id)}
+                for s in company.pipeline]
 
-    posts_loi = store._conn.execute("SELECT COUNT(*) FROM posts WHERE status='loi'").fetchone()[0]
+    completed = {p["id"]: p for p in projects if p["status"] == "done"}
+    if completed:
+        marks = ",".join("?" for _ in completed)
+        for row in store._conn.execute(
+                f"SELECT project_id, status, COUNT(*) AS n FROM posts WHERE project_id IN ({marks})"
+                " GROUP BY project_id, status", list(completed)):
+            completed[row["project_id"]].setdefault("posts", {})[row["status"]] = row["n"]
+
+    posts_loi = store._conn.execute(
+        "SELECT COUNT(*) FROM posts b JOIN projects p ON p.id=b.project_id"
+        " WHERE b.status='loi' AND p.company_id=?", (company.id,)).fetchone()[0]
 
     return {
         "now": ts,
@@ -148,8 +174,8 @@ def snapshot(engine: Engine, store: Store, now: datetime) -> dict:
         "company": {"id": company.id, "name": company.name, "others": _others(engine)},
         "settings": settings_dict(company, store),
         "counts": counts, "leader": leader, "workers": workers, "links": links,
-        "projects": projects,
-        "office": office_dict(engine, store, workers, leader),
+        "projects": projects, "pipeline": pipeline,
+        "office": office_dict(engine, store, workers, leader, live, stages),
         "events": [{"ts": datetime.fromtimestamp(e.ts).strftime("%H:%M:%S"), "kind": e.kind,
                     "message": e.message, "worker_id": e.worker_id} for e in events],
     }

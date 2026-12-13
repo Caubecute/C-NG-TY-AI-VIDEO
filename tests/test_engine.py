@@ -253,7 +253,7 @@ def test_final_mode_video_feedback_not_supported_and_drop(env):
     assert e.advance(pid) == "awaiting_approval"
     with pytest.raises(ValueError) as exc:
         e.approve(pid, feedback="làm lại video")
-    assert str(exc.value) == "Chưa hỗ trợ làm lại video theo góp ý; dùng `bo` rồi giao lại."
+    assert "dung-lai" in str(exc.value)
     assert env.store.get_project(pid).status == "awaiting_approval"
     e.reject(pid)
     assert env.store.get_project(pid).status == "dropped"
@@ -633,3 +633,20 @@ def test_engine_passes_settings_to_tool_context(env):
     assert env.engine.advance(pid) == "done"
     assert env.video.seen_settings["music_enabled"] == "0"
     assert env.video.seen_settings["music_volume_db"] == "-12"
+
+
+def test_batch_folder_failure_keeps_existing_projects(env, monkeypatch):
+    import congty.engine as engine
+    original = env.engine.start("Có sẵn", "step")
+    saved = engine.save_context
+
+    def fail(folder, ctx):
+        if folder.name.endswith("_loi"):
+            raise OSError("Hết dung lượng")
+        saved(folder, ctx)
+
+    monkeypatch.setattr(engine, "save_context", fail)
+    with pytest.raises(OSError):
+        env.engine.start_many(["Có sẵn", "Lỗi"], "final")
+    assert [p.id for p in env.store.list_projects()] == [original]
+    assert list((env.company.dir / "du_an").iterdir()) == [folder(env, original)]

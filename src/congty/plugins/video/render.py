@@ -1,9 +1,13 @@
 """ffmpeg rendering: loop gameplay under narration with burned-in subtitles."""
 from __future__ import annotations
 
+import json
+import math
 import random
 import subprocess
 import sys
+import tempfile
+from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
@@ -37,26 +41,37 @@ def probe_duration(path: Path) -> float:
         raise RuntimeError(f"Không đọc được thời lượng của {path}") from None
 
 
-def probe_video(path: Path) -> tuple[int, int, float]:
-    """(rộng, cao, thời lượng giây) của luồng hình đầu tiên."""
-    r = _run(
-        ["ffprobe", "-v", "error", "-select_streams", "v:0",
-         "-show_entries", "stream=width,height:format=duration",
-         "-of", "default=noprint_wrappers=1", str(path)],
-        60,
-    )
+def probe_media(path: Path) -> tuple[int, int, float, bool]:
+    """Đọc cả hình, thời lượng và âm thanh bằng một lần gọi ffprobe."""
+    r = _run(["ffprobe", "-v", "error", "-show_entries",
+              "stream=codec_type,width,height:format=duration", "-of", "json", str(path)], 60)
     if r.returncode != 0:
         raise RuntimeError(f"ffprobe lỗi với {path}: {r.stderr[-800:]}")
-    info = dict(line.split("=", 1) for line in r.stdout.splitlines() if "=" in line)
     try:
-        return int(info["width"]), int(info["height"]), float(info["duration"])
-    except (KeyError, ValueError):
+        info = json.loads(r.stdout)
+        streams = info["streams"]
+        video = next(s for s in streams if s["codec_type"] == "video")
+        duration = float(info["format"]["duration"])
+        if not math.isfinite(duration):
+            raise ValueError
+        audio = any(s["codec_type"] == "audio" for s in streams)
+        return int(video["width"]), int(video["height"]), duration, audio
+    except (KeyError, TypeError, ValueError, StopIteration):
         raise RuntimeError(f"Không đọc được thông tin video {path}") from None
 
 
+def probe_video(path: Path) -> tuple[int, int, float]:
+    return probe_media(path)[:3]
+
+
 def _escape_filter_path(path: Path) -> str:
-    s = str(path).replace("\\", "/").replace(":", r"\:")
-    return f"'{s}'" if " " in s else s
+    # FFmpeg tách biểu thức bộ lọc trước rồi mới tách giá trị tùy chọn.
+    # Qua hai lớp này phải còn nguyên dấu hai chấm ổ đĩa và tên thư mục.
+    s = str(path).replace("\\", "/")
+    if not any(ch in s for ch in " :,';[]"):
+        return s
+    escaped = s.replace(":", r"\:").replace("'", r"\'")
+    return "'" + escaped.replace("'", r"'\''") + "'"
 
 
 def _music_filter(duration: float, music_volume_db: float) -> str:
@@ -84,10 +99,11 @@ def build_ffmpeg_cmd(
     music_volume_db: float = -18.0,
 ) -> list[str]:
     ass_f = _escape_filter_path(ass)
-    if layout == "long":
-        vf = f"scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,ass={ass_f}"
-    else:
-        vf = f"scale=-2:1920,crop=1080:1920,ass={ass_f}"
+    # Cắt trước khi phóng để không nội suy hai cạnh ảnh sẽ bị bỏ đi.
+    # Dùng cả hai chiều để nhận cả clip dọc hẹp hơn 9:16.
+    w, h = (1920, 1080) if layout == "long" else (1080, 1920)
+    vf = (f"crop=w='min(iw,ih*{w}/{h})':h='min(ih,iw*{h}/{w})':exact=1,"
+          f"scale={w}:{h},setsar=1,ass={ass_f}")
     head = ["ffmpeg", "-y", "-stream_loop", "-1", "-ss", f"{clip_start:.3f}", "-i", str(clip),
             "-i", str(audio)]
     if music is None:
@@ -99,8 +115,15 @@ def build_ffmpeg_cmd(
                "-map", "0:v", "-map", "[aout]"]
     return head + mid + [
         "-vf", vf, "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
-        "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-shortest", str(out),
+        "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-shortest",
+        "-movflags", "+faststart", str(out),
     ]
+
+
+@lru_cache(maxsize=128)
+def _clip_duration(clip: Path, size: int, mtime_ns: int) -> float:
+    # Khóa gồm phiên bản tệp để không dùng nhầm thời lượng sau khi thay gameplay.
+    return probe_duration(clip)
 
 
 def render(
@@ -114,12 +137,18 @@ def render(
     music_volume_db: float = -18.0,
 ) -> Path:
     duration = probe_duration(audio)
-    clip_dur = probe_duration(clip)
+    info = clip.stat()
+    clip_dur = _clip_duration(clip.resolve(), info.st_size, info.st_mtime_ns)
     start = rng.uniform(0, max(0.0, clip_dur - duration))
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    r = _run(build_ffmpeg_cmd(clip, start, audio, ass, duration, layout, out,
-                              music, music_volume_db), 3600)
-    if r.returncode != 0:
-        raise RuntimeError(f"ffmpeg lỗi: {r.stderr[-800:]}")
+    # Không để giao diện và hàng đăng nhìn thấy video đang ghi dở.
+    with tempfile.TemporaryDirectory(dir=out.parent, prefix="_dung_") as work:
+        draft = Path(work) / out.name
+        cmd = build_ffmpeg_cmd(clip, start, audio, ass, duration, layout, draft,
+                               music, music_volume_db)
+        r = _run(cmd, 3600)
+        if r.returncode != 0:
+            raise RuntimeError(f"ffmpeg lỗi: {r.stderr[-800:]}")
+        draft.replace(out)
     return out

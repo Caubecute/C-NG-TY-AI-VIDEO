@@ -9,6 +9,29 @@ import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 
+MAX_BRIEFS = 30
+
+
+def parse_briefs(text: str) -> tuple[list[str], int]:
+    """Mỗi dòng một dự án. Giữ thứ tự và cách viết của lần xuất hiện đầu tiên."""
+    unique = {}
+    count = 0
+    for n, line in enumerate(text.lstrip("\ufeff").splitlines(), 1):
+        line = unicodedata.normalize("NFC", line.strip())
+        if not line:
+            continue
+        if len(line) > 4000 or "\x00" in line:
+            raise ValueError(f"Dòng {n} không hợp lệ. Tối đa 4.000 ký tự mỗi yêu cầu.")
+        key = " ".join(line.lower().split())
+        unique.setdefault(key, line)
+        count += 1
+        if len(unique) > MAX_BRIEFS:
+            raise ValueError(f"Mỗi lô nhận tối đa {MAX_BRIEFS} dự án khác nhau.")
+    if not unique:
+        raise ValueError("Cần ít nhất một dòng yêu cầu.")
+    return list(unique.values()), count - len(unique)
+
+
 CONTEXT_FILE = "_ngu_canh.json"
 REPLACE_TRIES = 10
 REPLACE_PAUSE = 0.05  # giây
@@ -25,6 +48,7 @@ def _default_context() -> dict:
         "returns": {},             # step_id -> số lần trưởng nhóm trả về
         "excluded": [],            # ý tưởng không dùng lại (đổi ý tưởng khi chạy theo lịch)
         "pending": None,           # {"step": id, "kind": "gate" | "escalation"}
+        "video_edit": {},           # chỉ dựng lại tệp này, giữ qua lần thử lại
         "last_stall": None,        # thông báo hết hạn mức gần nhất (để không toast lặp lại)
     }
 
@@ -49,8 +73,11 @@ def load_context(folder: Path) -> dict:
 def save_context(folder: Path, ctx: dict) -> None:
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
-    path = folder / CONTEXT_FILE
-    tmp = folder / (CONTEXT_FILE + ".tmp")
+    write_json_atomic(folder / CONTEXT_FILE, ctx)
+
+
+def write_json_atomic(path: Path, ctx: dict) -> None:
+    tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(json.dumps(ctx, ensure_ascii=False, indent=2), encoding="utf-8")
     # Windows: thay tệp đang được luồng khác (bảng điều khiển) đọc sẽ lỗi PermissionError
     # trong chốc lát → thử lại vài lần rồi mới báo lỗi.

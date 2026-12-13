@@ -33,6 +33,7 @@ const state = {
   eventsKey: {},      // id danh sách nhật ký -> khóa lần vẽ trước
   office: { mod: null, loading: false, failed: false }, // trang Văn phòng (office.js, tải lười)
   approvals: new Map(), // pid -> {key, el}
+  stage: null, filter: "all",
   projectRows: new Map(), // pid -> {key, el}
   leader: null,         // khung thẻ trưởng nhóm (dựng một lần)
   workers: new Map(),   // id -> khung thẻ thợ
@@ -155,6 +156,8 @@ function toast(message, isError) {
 
 function setConnected(ok) {
   $("mat-ket-noi").hidden = ok;
+  setText($("truc-tiep"), ok ? "Trực tiếp" : "Mất kết nối");
+  $("truc-tiep").classList.toggle("offline", !ok);
 }
 
 /* ================================================================ gọi máy chủ */
@@ -245,6 +248,7 @@ function render(snap) {
   renderLeader(snap.leader);
   renderWorkers(snap.workers);
   drawEdges();
+  renderFlow(snap);
   renderApprovals(snap.projects);
   renderProjects(snap.projects);
   renderLog(snap.events, "nhat-ky-ds");
@@ -271,6 +275,7 @@ function route() {
   }
   if (cur === "tong-quan") scheduleEdges();
   if (cur === "van-phong") ensureOffice();
+  if (cur === "cai-dat") loadPlan();
   if (state.office.mod) state.office.mod.setActive(cur === "van-phong");
   if (state.snap) refreshPage();
 }
@@ -294,7 +299,7 @@ function trackHeaderHeight() {
 /* ================================================================ thanh trên */
 function renderTopBar(snap) {
   const name = snap.company.name || snap.company.id;
-  $("ten-cong-ty").textContent = name;
+  setText($("ten-cong-ty"), name);
   document.title = "Bảng điều khiển · " + name;
   renderOtherCompanies(snap.company.others || []);
   setText($("dem-dang-lam"), snap.counts.dang_lam);
@@ -359,16 +364,75 @@ async function onModeChange() {
 
 async function onScheduleChange() {
   const out = await saveSetting($("lich"), { schedule_enabled: $("lich").checked });
-  if (out) toast(out.schedule_enabled ? "Đã bật lịch" : "Đã tắt lịch");
+  if (!out) return;
+  if (out.schedule_enabled) {
+    try {
+      const plan = await getJson("/api/lich");
+      if (!plan.times.length) {
+        toast("Lịch chưa có giờ chạy. Vào Cài đặt → Lịch sản xuất để thêm giờ.");
+        return;
+      }
+    } catch (e) { /* đã lưu công tắc */ }
+  }
+  toast(out.schedule_enabled ? "Đã bật lịch" : "Đã tắt lịch");
 }
 
 /* ================================================================ trang cài đặt */
+function showPlan(plan) {
+  $("lich-gio").value = plan.times.join(", ");
+  $("lich-yen").value = plan.quiet_hours.join(", ");
+  $("lich-chu-de").value = plan.request;
+  const review = $("lich-duyet");
+  review.checked = plan.review_required || plan.final_review || (!plan.custom && !plan.times.length);
+  review.disabled = !!plan.review_required;
+  $("lich-canh-bao").hidden = review.checked;
+  $("lich-goc").disabled = !plan.custom;
+  const source = plan.custom ? "Đang dùng lịch đã lưu trên máy." : "Đang dùng lịch trong company.yaml.";
+  $("lich-nguon").textContent = source + (plan.times.length ?
+    " Bật hoặc tắt lịch ở Tổng quan." : " Chưa có giờ giao việc.");
+}
+
+async function loadPlan() {
+  const fieldset = $("lich-o");
+  if (!fieldset.disabled || fieldset.dataset.loading) return;
+  fieldset.dataset.loading = "1";
+  $("lich-thu-lai").hidden = true;
+  try {
+    showPlan(await getJson("/api/lich"));
+    fieldset.disabled = false;
+  } catch (e) {
+    $("lich-nguon").textContent = "Không tải được lịch.";
+    $("lich-thu-lai").hidden = false;
+  } finally {
+    delete fieldset.dataset.loading;
+  }
+}
+
+async function savePlan(reset) {
+  const fieldset = $("lich-o");
+  if (fieldset.disabled) return;
+  fieldset.disabled = true;
+  fieldset.dataset.loading = "1";
+  const data = reset ? { reset: true } : { times: $("lich-gio").value,
+    quiet_hours: $("lich-yen").value, request: $("lich-chu-de").value,
+    final_review: $("lich-duyet").checked };
+  const plan = await postJson("/api/lich", data);
+  if (plan) {
+    showPlan(plan);
+    toast(reset ? "Đã dùng lại lịch trong company.yaml." : "Đã lưu lịch. Giữ nguyên công tắc Lịch ở Tổng quan.");
+    refreshNow();
+  }
+  fieldset.disabled = false;
+  delete fieldset.dataset.loading;
+}
+
 function formatNumber(n) {
   return String(Math.round(Number(n) * 100) / 100);
 }
 
 /** Không ghi đè ô chủ công ty đang sửa (`dang-sua`) hoặc đang gửi (`disabled`), trừ ô `force`. */
 function renderSettings(st, force) {
+  setText($("lich-trang-thai"), st.schedule_enabled ? "Lịch đang bật" : "Lịch đang tắt");
   const music = $("nhac-nen");
   if (force === music || !music.disabled) music.checked = !!st.music_enabled;
   setText($("nhac-nen-chu"), music.checked ? "bật" : "tắt");
@@ -455,27 +519,22 @@ function makeCard(isLeader) {
   v.barW = makeBar("Tuần");
   const bars = el("div", "thanh-nhom");
   bars.append(v.bar5.row, v.barW.row, el("div", "uoc-tinh", "hạn mức ước tính"));
-  if (isLeader) {
-    v.name = el("div", "truong-nhom-ten");
-    v.root.append(v.badge, v.name, el("div", "truong-nhom-vai", "Trưởng nhóm"), v.pill, v.task, bars);
-  } else {
-    v.name = el("span", "tho-ten");
-    v.phong = el("div", "phong");
-    const mid = el("div", "tho-giua");
-    const line1 = el("div", "tho-dong1");
-    line1.append(v.name, v.pill);
-    mid.append(line1, v.phong, v.task);
-    v.root.append(v.badge, mid, bars);
-  }
+  v.name = el("span", "tho-ten");
+  v.phong = el("div", "phong");
+  const mid = el("div", "tho-giua");
+  const line1 = el("div", "tho-dong1");
+  line1.append(v.name, v.pill);
+  mid.append(line1, v.phong, v.task);
+  v.root.append(v.badge, mid, bars);
   return v;
 }
 
 function updateCard(v, w) {
   setAttr(v.root, "class", (v.isLeader ? "the-truong-nhom" : "the-tho") + " st-" + w.status);
   const b = badgeParts(w);
-  setAttr(v.badge, "class", "huy-hieu " + b.kind + (v.isLeader ? " lon" : ""));
+  setAttr(v.badge, "class", "huy-hieu " + b.kind);
   setText(v.badge, b.text);
-  setText(v.name, v.isLeader ? "★ " + w.label : w.label);
+  setText(v.name, w.label.replace(/ \((trưởng nhóm|dựng video).*\)$/i, ""));
   setAttr(v.pill, "class", "trang-thai " + w.status);
   setText(v.pillText, w.status_vi);
   const clock = w.status === "dang_lam" && w.elapsed ? w.elapsed : "";
@@ -490,12 +549,10 @@ function updateCard(v, w) {
   setText(v.task, task);
   if (w.task) setAttr(v.task, "title", w.task);
   else if (v.task.hasAttribute("title")) v.task.removeAttribute("title");
-  if (v.isLeader) setHidden(v.task, w.status !== "dang_lam");
-  if (v.phong) {
-    const depts = w.departments || [];
-    setText(v.phong, depts.join(" · "));
-    setHidden(v.phong, depts.length === 0);
-  }
+  const depts = (w.departments || []).map((name) => name.replace(/^Phòng /, ""));
+  if (v.isLeader) depts.unshift("Trưởng nhóm");
+  setText(v.phong, depts.join(" · "));
+  setHidden(v.phong, depts.length === 0);
   updateBar(v.bar5, w.pct_5h);
   updateBar(v.barW, w.pct_week);
 }
@@ -702,7 +759,7 @@ async function loadApproval(p, card, body) {
   const step = p.pending ? p.pending.step : "";
   if (step === "y_tuong" && d.ideas && d.ideas.length) body.append(ideaList(p, card, d.ideas));
   else if (step === "content" && d.story) body.append(el("pre", "truyen", d.story));
-  else if (step === "video") body.append(videoList(p, d));
+  else if (step === "video") body.append(reviewVideo(p, d, card));
   body.append(approvalButtons(p, card, step, d));
 }
 
@@ -721,18 +778,32 @@ function videoList(p, d) {
   const box = el("div", "ds-video");
   const vids = d.videos || [];
   if (!vids.length) box.append(el("div", "trong-rong", "Chưa thấy tệp video trong thư mục dự án."));
-  for (const rel of vids) box.append(videoFigure(p.id, rel, "320"));
+  for (const rel of vids) box.append(videoFigure(p.id, rel, d.files, "320"));
   return box;
 }
 
-function videoFigure(pid, rel, width) {
+function downloadLinks(pid, rel, files) {
+  const row = el("div", "tai-ban");
+  const link = (title, path) => {
+    const a = el("a", "nut nho", title);
+    a.download = baseName(path);
+    a.href = fileUrl(pid, path);
+    row.append(a);
+  };
+  link("Tải MP4", rel);
+  const subtitle = rel.slice(0, -4) + ".srt";
+  if (files && files.includes(subtitle)) link("Tải phụ đề SRT", subtitle);
+  return row;
+}
+
+function videoFigure(pid, rel, files, width) {
   const fig = el("figure");
   const v = el("video");
   v.controls = true;
-  v.preload = "metadata";
+  v.preload = "none";
   v.src = fileUrl(pid, rel);
   if (width) v.width = Number(width);
-  fig.append(el("figcaption", null, rel), v);
+  fig.append(el("figcaption", null, rel), v, downloadLinks(pid, rel, files));
   return fig;
 }
 
@@ -761,8 +832,164 @@ function dropProject(scope, p) {
   act(scope, "/api/bo", { pid: p.id }, true);
 }
 
+/* ================================================================ xưởng sản xuất */
+const ICONS = {
+  "tong-quan": "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
+  "van-phong": "M3 21h18 M5 21V4l10-2v19 M15 9h5v12 M9 8h2 M9 12h2 M9 16h2",
+  "dang-bai": "M21 3 3 10l8 3 3 8z M11 13 21 3",
+  "tai-khoan": "M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0 M4 21v-2a8 6 0 0 1 16 0v2",
+  "cai-dat": "M4 7h5 M14 7h6 M4 17h9 M18 17h2 M14 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0 M18 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0",
+  y_tuong: "M9 17c0-3-4-3-4-8a7 7 0 1 1 14 0c0 5-4 5-4 8z M10 21h4 M12 17v-5l-2-2 M12 12l2-2",
+  content: "M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14",
+  tao_noi_dung: "M15 4h5v17H4V4h5 M9 2h6v5H9z M8 12h8 M8 16h5",
+  dao_dien: "M3 10h18v11H3z M3 10 2 6l18-4 1 4z M7 5l3 3 M14 4l3 3 M7 14h10 M7 17h6",
+  video: "M2 5h14v14H2z M16 10l6-4v12l-6-4 M8 10l3 2-3 2z",
+  folder: "M3 19V5h7l2 3h9v11H3z M3 11h18",
+  search: "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0 M15 15l6 6",
+  activity: "M2 12h5l3-9 4 18 3-9h5",
+  calendar: "M3 5h18v16H3z M3 10h18 M8 3v4 M16 3v4 M8 15h3 M14 15h2",
+  team: "M14 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0 M3 21v-2a7 5 0 0 1 14 0v2 M17 5q5 3 0 6 M19 15q3 1 3 5",
+  check: "M21 12a9 9 0 1 1-9-9 M9 11l3 3 9-10",
+};
+const STAGE_NAMES = { y_tuong: "Ý tưởng", content: "Viết truyện", tao_noi_dung: "Kịch bản",
+  dao_dien: "Đạo diễn", video: "Dựng video" };
+
+function icon(name) {
+  const node = svg("svg", { "aria-hidden": "true", viewBox: "0 0 24 24", class: "icon",
+    fill: "none", stroke: "currentColor", "stroke-width": "1.8", "stroke-linecap": "round", "stroke-linejoin": "round" });
+  node.append(svg("path", { d: ICONS[name] || ICONS.activity }));
+  return node;
+}
+
+function stageName(id) {
+  const step = state.snap.pipeline.find((s) => s.id === id);
+  return STAGE_NAMES[id] || (step && step.label) || id;
+}
+
+function renderFlow(snap) {
+  const box = $("cac-buoc");
+  const key = JSON.stringify(snap.pipeline);
+  if (box.dataset.key !== key) {
+    box.dataset.key = key;
+    box.replaceChildren(...snap.pipeline.map((s) => {
+      const b = button("", "buoc", () => {
+        state.stage = state.stage === s.id ? null : s.id;
+        state.filter = "all";
+        $("tim-du-an").value = "";
+        renderFlow(state.snap);
+        renderProjects(state.snap.projects);
+      });
+      b.dataset.stage = s.id;
+      const label = el("span");
+      label.append(el("strong", null, stageName(s.id)), el("small"));
+      b.append(icon(s.id), label);
+      return b;
+    }));
+  }
+  for (const b of box.children) {
+    const count = snap.projects.filter((p) => p.stage === b.dataset.stage).length;
+    setAttr(b, "aria-pressed", b.dataset.stage === state.stage);
+    setText(b.querySelector("small"), count + " dự án");
+    b.classList.toggle("co-viec", count > 0);
+  }
+  setHidden($("bo-loc"), !state.stage);
+  if (state.stage) setText($("bo-loc"), stageName(state.stage) + "  ×");
+}
+
+function searchKey(s) {
+  return s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d");
+}
+
+function visibleProjects(projects) {
+  const term = searchKey($("tim-du-an").value.trim());
+  const matches = projects.filter((p) => (!state.stage || p.stage === state.stage) &&
+    searchKey("#" + p.id + " " + (p.title || "") + " " + p.request).includes(term));
+  function fits(p, filter) {
+    if (filter === "blocked") return ["waiting_quota", "error"].includes(p.status) || (p.posts && p.posts.loi);
+    return filter === "all" || p.status === filter;
+  }
+  for (const b of $("loc-du-an").children) {
+    const count = matches.filter((p) => fits(p, b.dataset.filter)).length;
+    setAttr(b, "aria-pressed", b.dataset.filter === state.filter);
+    setAttr(b, "data-count", count);
+  }
+  const out = matches.filter((p) => fits(p, state.filter));
+  setText($("so-du-an"), out.length);
+  return out;
+}
+
+function progressText(p) {
+  const v = p.video;
+  if (!v || !v.total) return "";
+  const parts = [v.done + "/" + v.total + " video"];
+  if (v.current || v.focus) parts.push((v.current || v.focus) + ".mp4");
+  if (v.reused) parts.push("dùng lại " + v.reused);
+  return parts.join(" · ");
+}
+
+function reviewVideo(p, d, card) {
+  const box = el("div", "xem-video");
+  const files = (d.videos || []).filter((f) => /^video\/(ban_dai|phan_\d+)\.mp4$/.test(f));
+  if (!files.length) return videoList(p, d);
+  const controls = el("form", "tuy-chinh");
+  const player = el("video");
+  player.controls = true;
+  player.preload = "none";
+  const video = el("select");
+  for (const file of files) {
+    const name = baseName(file);
+    const label = name === "ban_dai.mp4" ? "Bản dài" : "Phần " + parseInt(name.slice(5), 10);
+    video.add(new Option(label + " · " + name, file));
+  }
+  const voice = el("select");
+  for (const [name, value] of [["Theo đạo diễn", ""], ["Hoài My", "vi-VN-HoaiMyNeural"], ["Nam Minh", "vi-VN-NamMinhNeural"]]) {
+    voice.add(new Option(name, value));
+  }
+  const rate = el("select");
+  rate.add(new Option("Theo đạo diễn", ""));
+  for (const v of ["-10%", "-5%", "+0%", "+5%", "+10%", "+15%", "+20%"]) rate.add(new Option(v, v));
+  const mute = el("input");
+  mute.type = "checkbox";
+  const label = el("label", "tat-nhac");
+  label.append(mute, "Tắt nhạc nền cho bản này");
+  const submit = el("button", "nut chinh", "Dựng lại bản này");
+  submit.type = "submit";
+  const preview = el("div", "xem-ban");
+  const pick = () => {
+    preview.replaceChildren(player, downloadLinks(p.id, video.value, d.files));
+    player.src = fileUrl(p.id, video.value);
+    voice.value = rate.value = "";
+    mute.checked = false;
+  };
+  if (p.video && p.video.focus && files.includes("video/" + p.video.focus + ".mp4")) {
+    video.value = "video/" + p.video.focus + ".mp4";
+  }
+  video.addEventListener("change", pick);
+  pick();
+  controls.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const name = baseName(video.value).slice(0, -4);
+    const out = await act(card, "/api/dung-lai", { pid: p.id, ten: name, giong: voice.value || null,
+      toc_do: rate.value || null, tat_nhac: mute.checked }, true);
+    if (out) {
+      player.pause();
+      player.removeAttribute("src");
+      player.load();
+      state.approvals.delete(p.id);
+      card.remove();
+      toast("Đã giao dựng lại " + name + ".mp4. Bạn sẽ duyệt lại trước khi đăng.");
+      refreshNow();
+    }
+  });
+  controls.append(field("Video đang xem", video), field("Giọng đọc", voice), field("Tốc độ", rate),
+    label, submit, el("small", "Các video khác được giữ nguyên. Nút Đạt duyệt cả dự án."));
+  box.append(preview, controls);
+  return box;
+}
+
 /* ================================================================ dự án */
-function renderProjects(projects) {
+function renderProjects(all) {
+  const projects = visibleProjects(all);
   const box = $("du-an-ds");
   const seen = new Set();
   for (const p of projects) {
@@ -778,8 +1005,13 @@ function renderProjects(projects) {
     if (!seen.has(pid)) { entry.el.remove(); state.projectRows.delete(pid); }
   }
   if (!projects.length) {
-    if (!box.querySelector(".trong-rong")) {
-      box.replaceChildren(el("div", "trong-rong", "Chưa có dự án. Bấm “+ Giao việc mới” để bắt đầu."));
+    if (box.dataset.empty !== String(!all.length) || !box.querySelector(".trong-rong")) {
+      box.dataset.empty = String(!all.length);
+      const empty = el("div", "trong-rong du-an-trong");
+      empty.append(icon("video"), el("strong", null, all.length ? "Không có dự án phù hợp" : "Chưa có dự án"));
+      if (all.length) empty.append(button("Xóa bộ lọc", "nho", resetProjectFilters));
+      else empty.append(button("Tạo video đầu tiên", "nho", openNewTask));
+      box.replaceChildren(empty);
     }
     return;
   }
@@ -790,13 +1022,43 @@ function projectRow(p) {
   const row = el("div", "du-an-dong");
   const name = el("div", "du-an-ten");
   name.append(el("div", null, p.title || p.request));
-  const sub = [p.mode];
-  if (p.title && p.title !== p.request) sub.push(p.request);
-  if (p.waiting) sub.push(waitingText(p.waiting));
-  name.append(el("div", "du-an-phu", sub.join(" · ")));
+  name.title = p.error || p.request;
+  const sub = [];
+  if (p.status === "done") {
+    if (p.posts) {
+      for (const status of ["loi", "dang_tai", "cho", "da_dang", "huy"]) {
+        if (p.posts[status]) sub.push(p.posts[status] + " bài " + POST_STATUS_VI[status].toLowerCase());
+      }
+    } else sub.push("Chưa lên lịch đăng");
+  } else if (p.waiting) sub.push(waitingText(p.waiting));
+  else if (p.stage) sub.push(stageName(p.stage));
+  if (p.video) sub.push(progressText(p));
+  if (p.error) sub.push(p.error);
+  const meta = el("div", "du-an-phu", sub.join(" · "));
+  name.append(meta);
+  if (p.posts && p.posts.loi) meta.classList.add("co-loi");
+  if (p.video && p.video.total && p.status === "running") {
+    const progress = el("progress");
+    progress.max = p.video.total;
+    progress.value = p.video.done;
+    progress.setAttribute("aria-label", "Tiến độ dựng video");
+    name.append(progress);
+  }
   const btns = el("div", "du-an-nut");
   btns.append(button("Chi tiết", "nho", () => openDetail(p.id)));
-  if (p.folder) btns.append(button("Mở thư mục", "nho", () => openFolder(row, p.id)));
+  if (p.status === "awaiting_approval") {
+    btns.append(button("Xem duyệt", "nho den-duyet", () => {
+      const item = state.approvals.get(p.id);
+      if (item) item.el.scrollIntoView({ block: "start" });
+    }));
+  }
+  if (p.folder) {
+    const folder = button("", "nho mo-thu-muc", () => openFolder(row, p.id));
+    folder.append(icon("folder"));
+    folder.title = "Mở thư mục";
+    folder.setAttribute("aria-label", folder.title);
+    btns.append(folder);
+  }
   if (p.status === "error") {
     btns.append(button("Thử lại", "nho xanh", () => act(row, "/api/thu-lai", { pid: p.id }, true)),
       confirmButton("Bỏ", "nho nguy", "du-an:" + p.id, () => dropProject(row, p)));
@@ -822,6 +1084,7 @@ function renderLog(events, listId) {
   }
   list.replaceChildren(...events.map((e) => {
     const li = el("li", e.kind === "error" ? "error" : null);
+    li.dataset.kind = e.kind;
     li.append(el("span", "nk-gio", e.ts), el("span", "nk-chu", e.message));
     return li;
   }));
@@ -1325,21 +1588,123 @@ async function submitDang(pid, sec, list, mini) {
 }
 
 /* ================================================================ giao việc mới */
+let batchMode = false;
+const taskDrafts = [{ text: "", mode: "step" }, { text: "", mode: "final" }];
+
+function selectTaskMode(batch) {
+  const input = $("giao-yeu-cau");
+  const mode = $("giao-che-do");
+  taskDrafts[Number(batchMode)] = { text: input.value, mode: mode.value };
+  batchMode = batch;
+  const draft = taskDrafts[Number(batch)];
+  input.value = draft.text;
+  mode.value = draft.mode;
+  $("giao-don").setAttribute("aria-pressed", String(!batch));
+  $("giao-lo").setAttribute("aria-pressed", String(batch));
+  $("giao-mau").hidden = batch;
+  $("giao-tep").hidden = !batch;
+  $("giao-nhan").textContent = batch ? "Mỗi dòng một dự án" : "Yêu cầu";
+  input.placeholder = batch
+    ? "Bức thư gửi từ năm 2040\nChuyến tàu cuối cùng\nNgôi làng trên mây"
+    : "Ví dụ: Truyện ma làng quê, giọng kể rùng rợn";
+  input.rows = batch ? 7 : 5;
+  updateBatch();
+  input.focus();
+}
+
+function updateBatch() {
+  const text = $("giao-yeu-cau").value;
+  const lines = text.normalize("NFC").split(/\r\n?|\n/).map((s) => s.trim()).filter(Boolean);
+  const n = new Set(lines.map((s) => s.toLowerCase().replace(/\s+/g, " "))).size;
+  const long = lines.some((s) => [...s].length > 4000);
+  const invalid = n > 30 || long;
+  const count = $("giao-dem");
+  count.classList.toggle("qua-gioi-han", invalid);
+  count.textContent = long ? "Tối đa 4.000 ký tự mỗi dòng" :
+    n + "/30 dự án" + (lines.length > n ? " · Bỏ " + (lines.length - n) + " dòng trùng" : "");
+  $("giao-gui").textContent = batchMode ? "Giao " + n + " dự án" : "Giao";
+  $("giao-gui").disabled = batchMode && (invalid || !n);
+  const automatic = $("giao-che-do").value === "auto";
+  $("giao-luu-y").hidden = !automatic;
+  $("giao-loi").hidden = true;
+}
+
+async function importBriefs() {
+  const input = $("giao-txt");
+  const file = input.files[0];
+  input.value = "";
+  if (!file) return;
+  const text = $("giao-yeu-cau");
+  try {
+    if (file.size > 512 * 1024) throw new Error();
+    const lines = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer());
+    if (!$("hop-giao").open || !batchMode || text.disabled) return;
+    text.value = [text.value.trimEnd(), lines].filter(Boolean).join("\n");
+    updateBatch();
+  } catch (e) {
+    $("giao-loi").textContent = "Chọn tệp TXT mã hóa UTF-8 tối đa 512 KiB.";
+    $("giao-loi").hidden = false;
+  }
+}
+
 function openNewTask() {
   const dlg = $("hop-giao");
-  $("giao-che-do").value = state.snap ? state.snap.settings.default_mode : "step";
+  if (!batchMode) $("giao-che-do").value = state.snap ? state.snap.settings.default_mode : "step";
   if (!dlg.open) dlg.showModal();
-  $("giao-yeu-cau").focus();
+  selectTaskMode(batchMode);
 }
 
 async function submitNewTask(ev) {
   ev.preventDefault();
-  const form = $("form-giao");
-  const out = await act(form, "/api/giao", { yeu_cau: $("giao-yeu-cau").value, che_do: $("giao-che-do").value });
-  if (!out) return;
-  $("giao-yeu-cau").value = "";
+  const input = $("giao-yeu-cau");
+  const mode = $("giao-che-do");
+  if (input.disabled || $("giao-gui").disabled) return;
+  input.disabled = mode.disabled = true;
+  const out = await act($("form-giao"), batchMode ? "/api/giao-lo" : "/api/giao",
+    { yeu_cau: input.value, che_do: mode.value });
+  input.disabled = mode.disabled = false;
+  updateBatch();
+  if (!out) {
+    const msg = $("thong-bao").firstElementChild;
+    $("giao-loi").textContent = msg ? msg.textContent : "Không giao được việc.";
+    $("giao-loi").hidden = false;
+    return;
+  }
+  resetProjectFilters();
+  input.value = "";
   $("hop-giao").close();
-  toast("Đã giao việc, dự án #" + out.pid);
+  if (batchMode) {
+    mode.value = "final";
+    selectTaskMode(false);
+    toast("Đã nhận " + out.pids.length + " dự án · Bỏ " + out.skipped + " dòng trùng");
+  } else toast("Đã giao việc, dự án #" + out.pid);
+}
+
+async function checkSystem() {
+  const dlg = $("hop-kiem-tra");
+  if (!dlg.open) dlg.showModal();
+  const list = $("kiem-tra-ds");
+  const summary = $("kiem-tra-kq");
+  list.replaceChildren();
+  summary.textContent = "Đang kiểm tra trên máy…";
+  $("kiem-tra-lai").disabled = true;
+  try {
+    const report = await getJson("/api/kiem-tra");
+    summary.textContent = report.missing ? "Thiếu " + report.missing + " thành phần cần thiết" :
+      "Đã đủ công cụ và tư liệu bắt buộc";
+    for (const item of report.checks) {
+      const row = el("div", "kiem-tra-dong");
+      const info = el("div");
+      info.append(el("strong", null, item.name), el("div", null, item.detail));
+      const status = item.ok ? "dat" : item.optional ? "luu-y" : "thieu";
+      row.append(info, el("span", status, item.ok ? "Đạt" : item.optional ? "Lưu ý" : "Thiếu"));
+      list.append(row);
+    }
+  } catch (e) {
+    summary.textContent = "Chưa đọc được trạng thái. Hãy kiểm tra kết nối và thử lại.";
+  } finally {
+    $("kiem-tra-lai").disabled = false;
+  }
 }
 
 /* ================================================================ trang Văn phòng */
@@ -1428,12 +1793,24 @@ function renderDetail(d, seq) {
   info.append(el("div", null, "Trạng thái: " + p.status_vi + (p.waiting ? " — " + waitingText(p.waiting) : "")),
     el("div", null, "Chế độ: " + p.mode), el("div", null, "Yêu cầu: " + p.request));
   if (p.folder) info.append(el("div", "du-an-phu", "Thư mục: " + p.folder));
+  if (p.error) info.append(el("pre", "bai-loi", p.error));
+  if (p.video) info.append(el("div", "du-an-phu", progressText(p)));
   body.append(section("THÔNG TIN", info));
   if (p.status === "done") body.append(dangSection(p.id, seq));
   if (d.videos && d.videos.length) {
-    body.append(section("VIDEO", ...d.videos.map((rel) => videoFigure(p.id, rel))));
+    body.append(section("VIDEO", ...d.videos.map((rel) => videoFigure(p.id, rel, d.files))));
   }
-  if (d.dang_bai) body.append(section("NỘI DUNG ĐĂNG BÀI", el("pre", "truyen", d.dang_bai)));
+  if (d.dang_bai) {
+    const copy = button("Sao chép nội dung", "nho", async () => {
+      try {
+        await navigator.clipboard.writeText(d.dang_bai);
+        toast("Đã sao chép nội dung đăng bài.");
+      } catch (e) {
+        toast("Trình duyệt chưa cho phép sao chép. Hãy chọn và sao chép văn bản bên dưới.", true);
+      }
+    });
+    body.append(section("NỘI DUNG ĐĂNG BÀI", copy, el("pre", "truyen", d.dang_bai)));
+  }
   const ul = el("ul");
   for (const rel of d.files || []) {
     const li = el("li");
@@ -1454,8 +1831,39 @@ function closeDetail() {
 }
 
 /* ================================================================ khởi động */
+function resetProjectFilters() {
+  $("tim-du-an").value = "";
+  state.stage = null;
+  state.filter = "all";
+  if (state.snap) { renderFlow(state.snap); renderProjects(state.snap.projects); }
+}
+
 function init() {
+  for (const node of document.querySelectorAll("[data-icon], [data-trang]")) {
+    node.prepend(icon(node.dataset.icon || node.dataset.trang));
+  }
+  for (const b of $("loc-du-an").children) {
+    b.addEventListener("click", () => {
+      state.filter = b.dataset.filter;
+      if (state.snap) renderProjects(state.snap.projects);
+    });
+  }
+  $("bo-loc").addEventListener("click", resetProjectFilters);
+  $("tim-du-an").addEventListener("input", () => {
+    if (state.snap) renderProjects(state.snap.projects);
+  });
+  for (const b of document.querySelectorAll("[data-mau]")) {
+    b.addEventListener("click", () => {
+      const text = $("giao-yeu-cau");
+      text.setRangeText(b.dataset.mau, text.selectionStart, text.selectionEnd, "end");
+      text.focus();
+    });
+  }
   $("che-do-mac-dinh").addEventListener("change", onModeChange);
+  $("lich-form").addEventListener("submit", (e) => { e.preventDefault(); savePlan(false); });
+  $("lich-thu-lai").addEventListener("click", loadPlan);
+  $("lich-goc").addEventListener("click", () => savePlan(true));
+  $("lich-duyet").addEventListener("change", (e) => { $("lich-canh-bao").hidden = e.target.checked; });
   $("lich").addEventListener("change", onScheduleChange);
   $("nhac-nen").addEventListener("change", onMusicChange);
   $("am-luong-nhac").addEventListener("input", onVolumeInput);
@@ -1463,6 +1871,15 @@ function init() {
   $("khoang-cach-dang").addEventListener("input", () => { $("khoang-cach-dang").dataset.dangSua = "1"; });
   $("khoang-cach-dang").addEventListener("change", onGapChange);
   window.addEventListener("hashchange", route);
+  $("kiem-tra").addEventListener("click", checkSystem);
+  $("kiem-tra-lai").addEventListener("click", checkSystem);
+  $("giao-lo").addEventListener("click", () => selectTaskMode(true));
+  $("giao-don").addEventListener("click", () => selectTaskMode(false));
+  $("giao-nhap").addEventListener("click", () => $("giao-txt").click());
+  $("giao-txt").addEventListener("change", importBriefs);
+  $("giao-yeu-cau").addEventListener("input", updateBatch);
+  $("giao-che-do").addEventListener("change", updateBatch);
+  $("hop-giao").addEventListener("cancel", (e) => { if ($("giao-yeu-cau").disabled) e.preventDefault(); });
   $("nut-giao").addEventListener("click", openNewTask);
   $("form-giao").addEventListener("submit", submitNewTask);
   $("giao-huy").addEventListener("click", () => $("hop-giao").close());

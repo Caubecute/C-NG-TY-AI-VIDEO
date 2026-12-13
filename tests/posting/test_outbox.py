@@ -745,3 +745,34 @@ def test_dang_bai_hashtag_line_and_bold_keys():
     assert info["youtube"]["title"] == "Tựa đậm"
     assert info["general"]["caption"] == "Chú thích"
     assert info["general"]["hashtags"] == "#truyenma #kinhdi"
+
+
+def test_meta_duration_probed_once_per_part_per_enqueue(st):
+    pid = make_project(st, st.tmp, parts=2)
+    ids = [account(st, pf).id for pf in ("facebook", "instagram")]
+    calls = []
+    posts = enqueue_project(pid, ids, st, T0, 3, duration=lambda p: calls.append(p.name) or 60)
+    assert len(posts) == 4
+    assert calls == ["phan_01.mp4", "phan_02.mp4"]
+
+
+def test_posts_snapshot_and_list_use_batched_queries(env):
+    from congty.snapshot import snapshot
+
+    pid = make_project(env.store, env.tmp, parts=10)
+    yt = account(env.store, "youtube")
+    ids = enqueue_project(pid, [yt.id], env.store, T0, 3)
+    act = Actions(env.engine, env.store)
+    act.huy_bai(ids[0])
+    statements = []
+    env.store._conn.set_trace_callback(statements.append)
+    rows = act.bai_dang(pid=pid)["posts"]
+    assert len(rows) == 11 and len(statements) == 1
+    assert rows[0]["account_name"] == yt.name and rows[0]["project_title"] == "Truyện ma"
+    assert "remote_id" not in rows[0]
+    snap = snapshot(env.engine, env.store, env.clock())
+    assert snap["projects"][0]["posts"] == {"cho": 10, "huy": 1}
+    env.store.set_project(pid, company_id="other")
+    assert not act.bai_dang()["posts"]
+    with pytest.raises(ActionError, match="Không tìm thấy"):
+        act.thu_lai_bai(ids[0])

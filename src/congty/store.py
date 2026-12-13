@@ -74,6 +74,11 @@ CREATE TABLE IF NOT EXISTS posts (
   attempts INTEGER NOT NULL DEFAULT 0, next_try_at REAL, remote_id TEXT, url TEXT, error TEXT,
   created_at REAL NOT NULL, posted_at REAL,
   UNIQUE(project_id, account_id, file));
+CREATE INDEX IF NOT EXISTS projects_company ON projects(company_id, id);
+CREATE INDEX IF NOT EXISTS projects_status ON projects(company_id, status, id);
+CREATE INDEX IF NOT EXISTS steps_latest ON steps(pid, step_id, id);
+CREATE INDEX IF NOT EXISTS events_kind ON events(kind, id);
+CREATE INDEX IF NOT EXISTS posts_queue ON posts(account_id, status, scheduled_at);
 CREATE INDEX IF NOT EXISTS posts_status ON posts(status, scheduled_at);
 """
 
@@ -96,6 +101,8 @@ class Store:
         cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(posts)")}
         if "posted_at" not in cols:  # giờ đăng thật (giãn cách tính từ đây)
             self._conn.execute("ALTER TABLE posts ADD COLUMN posted_at REAL")
+        # Chỉ tạo sau khi nâng cấp CSDL cũ có thêm cột posted_at.
+        self._conn.execute("CREATE INDEX IF NOT EXISTS posts_last ON posts(account_id, posted_at)")
         self._conn.commit()
 
     def close(self) -> None:
@@ -122,6 +129,19 @@ class Store:
             )
         return int(cur.lastrowid)
 
+    def enqueue_projects(self, company_id: str, entries: list[tuple[str, Path]],
+                         mode: str, scheduled: bool) -> list[int]:
+        """Công bố cả lô cùng lúc, sau khi mọi thư mục đã sẵn sàng."""
+        ids = []
+        with self._conn:
+            for request, folder in entries:
+                cur = self._conn.execute(
+                    "INSERT INTO projects (company_id, request, folder, mode, scheduled, created_ts)"
+                    " VALUES (?,?,?,?,?,?)",
+                    (company_id, request, str(folder), mode, int(scheduled), now()))
+                ids.append(int(cur.lastrowid))
+        return ids
+
     def get_project(self, pid: int) -> Project:
         row = self._conn.execute("SELECT * FROM projects WHERE id=?", (pid,)).fetchone()
         if row is None:
@@ -145,6 +165,31 @@ class Store:
         else:
             rows = self._conn.execute("SELECT * FROM projects WHERE status=? ORDER BY id", (status,)).fetchall()
         return [self._project(r) for r in rows]
+
+    def company_projects(self, company_id: str, statuses: tuple[str, ...] = (),
+                         latest: int | None = None) -> list[Project]:
+        sql = "SELECT * FROM projects WHERE company_id=?"
+        params: list[str | int] = [company_id, *statuses]
+        if statuses:
+            sql += " AND status IN (" + ",".join("?" for _ in statuses) + ")"
+        if latest is None:
+            sql += " ORDER BY id"
+        else:
+            sql += " ORDER BY id DESC LIMIT ?"
+            params.append(latest)
+        return [self._project(r) for r in self._conn.execute(sql, params)]
+
+    def step_states(self, pids: list[int]) -> dict[int, dict[str, str]]:
+        """Đọc bước mới nhất của từng dự án trong một lượt cho cả hai giao diện."""
+        states = {pid: {} for pid in pids}
+        if pids:
+            marks = ",".join("?" for _ in pids)
+            rows = self._conn.execute(
+                "SELECT pid, step_id, status FROM steps WHERE id IN ("
+                f"SELECT MAX(id) FROM steps WHERE pid IN ({marks}) GROUP BY pid, step_id)", pids)
+            for row in rows:
+                states[row["pid"]][row["step_id"]] = row["status"]
+        return states
 
     # steps
     def record_step(self, pid: int, step_id: str, status: str, attempt: int, worker_id: str | None,
@@ -202,6 +247,17 @@ class Store:
             )
 
     # settings
+    def set_production_plan(self, value: str | None) -> None:
+        # Mốc nền đi cùng lịch mới, không tự tạo việc cho các giờ đã qua.
+        with self._conn:
+            if value is None:
+                self._conn.execute("DELETE FROM settings WHERE key='production_plan'")
+            else:
+                self._conn.execute("INSERT OR REPLACE INTO settings VALUES ('production_plan', ?)",
+                                   (value,))
+            self._conn.execute("INSERT INTO events(ts,kind,message) VALUES (?, 'schedule', ?)",
+                               (now(), "Cập nhật lịch sản xuất" if value else "Dùng lịch company.yaml"))
+
     def get_setting(self, key: str, default: str | None = None) -> str | None:
         row = self._conn.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
         return row["value"] if row else default

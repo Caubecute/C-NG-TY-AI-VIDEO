@@ -11,38 +11,24 @@
 <header id="thanh-tren" class="thanh-tren">
   <div class="hang-tren">
     <div class="cong-ty">
-      <h1 id="ten-cong-ty">Công ty AI</h1>
-      <div id="cong-ty-khac" class="cong-ty-khac" hidden></div>
+      <svg class="logo" viewBox="0 0 40 40" aria-hidden="true">
+        <rect width="40" height="40" rx="12" fill="#5644ee"/>
+        <path d="M10 12h8l12 8-12 8h-8l12-8z" fill="white"/>
+        <path d="M27 5l1.5 4.5L33 11l-4.5 1.5L27 17l-1.5-4.5L21 11l4.5-1.5z" fill="#9dfff2"/>
+      </svg>
+      <div><h1 id="ten-cong-ty">Công ty AI</h1>
+        <div id="cong-ty-khac" class="cong-ty-khac" hidden></div>
+      </div>
     </div>
-    <div id="dem" class="dem" aria-live="polite">
-      <span class="dem-muc xanh"><i class="cham"></i><b id="dem-dang-lam">0</b> đang làm</span>
-      <span class="dem-muc cam"><i class="cham"></i><b id="dem-ranh">0</b> rảnh tay</span>
-      <span class="dem-muc do"><i class="cham"></i><b id="dem-het">0</b> hết hạn mức</span>
-    </div>
-    <div class="dieu-khien">
-      <label class="o-chon"><span class="o-chon-chu">Chế độ mặc định</span>
-        <select id="che-do-mac-dinh" aria-label="Chế độ mặc định" title="Chế độ mặc định">
-          <option value="step">step · duyệt ý tưởng và truyện</option>
-          <option value="final">final · chỉ duyệt video</option>
-          <option value="auto">auto · không duyệt</option>
-        </select>
-      </label>
-      <label class="cong-tac" title="Bật/tắt lịch tự giao việc">
-        <span>Lịch</span>
-        <input type="checkbox" id="lich" role="switch">
-        <span class="cong-tac-nen" aria-hidden="true"></span>
-        <span id="lich-chu" class="cong-tac-chu">tắt</span>
-      </label>
-      <button type="button" id="nut-giao" class="nut chinh">+ Giao việc mới</button>
-    </div>
+    <nav class="trang-nav" aria-label="Các trang">
+      <a href="#tong-quan" data-trang="tong-quan">Tổng quan</a>
+      <a href="#van-phong" data-trang="van-phong">Văn phòng</a>
+      <a href="#dang-bai" data-trang="dang-bai">Đăng bài<span id="dem-bai-loi" class="dem-loi" hidden></span></a>
+      <a href="#tai-khoan" data-trang="tai-khoan">Tài khoản</a>
+      <a href="#cai-dat" data-trang="cai-dat">Cài đặt</a>
+    </nav>
+    <button type="button" id="nut-giao" class="nut chinh">+ Giao việc mới</button>
   </div>
-  <nav class="trang-nav" aria-label="Các trang">
-    <a href="#tong-quan" data-trang="tong-quan">Tổng quan</a>
-    <a href="#van-phong" data-trang="van-phong">Văn phòng</a>
-    <a href="#dang-bai" data-trang="dang-bai">Đăng bài<span id="dem-bai-loi" class="dem-loi" hidden></span></a>
-    <a href="#tai-khoan" data-trang="tai-khoan">Tài khoản</a>
-    <a href="#cai-dat" data-trang="cai-dat">Cài đặt</a>
-  </nav>
 </header>
 
 <div id="mat-ket-noi" class="bang-loi" role="alert" hidden>Mất kết nối với phuc-vu — đang thử lại…</div>
@@ -50,9 +36,69 @@
 
 <main>
   <div id="trang-tong-quan" class="trang">
+    <div class="xuong-dau">
+      <div class="xuong-ten">
+        <h2>Trung tâm sản xuất</h2>
+        <button id="kiem-tra" type="button" class="nut nho" data-icon="activity" aria-label="Kiểm tra hệ thống" title="Kiểm tra hệ thống"><span>Kiểm tra</span></button>
+      </div>
+      <div class="dieu-khien">
+        <label class="o-chon"><span class="o-chon-chu">Chế độ mặc định</span>
+          <select id="che-do-mac-dinh" aria-label="Chế độ mặc định" title="Chế độ mặc định">
+            <option value="step">step · duyệt ý tưởng và truyện</option>
+            <option value="final">final · chỉ duyệt video</option>
+            <option value="auto">auto · không duyệt</option>
+          </select>
+        </label>
+        <label class="cong-tac" title="Bật/tắt lịch tự giao việc">
+          <span>Lịch</span>
+          <input type="checkbox" id="lich" role="switch">
+          <span class="cong-tac-nen" aria-hidden="true"></span>
+          <span id="lich-chu" class="cong-tac-chu">tắt</span>
+        </label>
+      </div>
+    </div>
+    <section class="quy-trinh" aria-label="Quy trình sản xuất">
+      <div class="quy-trinh-dau">
+        <h2>Luồng công việc</h2>
+        <span id="truc-tiep" role="status">Đang kết nối…</span>
+      </div>
+      <div id="cac-buoc" role="group" aria-label="Lọc dự án theo bước"></div>
+    </section>
+
+    <div class="hang-duoi">
+      <section id="du-an" class="khung">
+        <div class="khung-dau">
+          <h2 data-icon="folder">Dự án <span id="so-du-an"></span></h2>
+          <label class="tim" data-icon="search"><input type="search" id="tim-du-an" placeholder="Tìm tên hoặc mã dự án" aria-label="Tìm dự án"></label>
+        </div>
+        <div id="loc-du-an" role="group" aria-label="Lọc trạng thái dự án">
+          <button type="button" data-filter="all" aria-pressed="true">Tất cả</button>
+          <button type="button" data-filter="running">Đang chạy</button>
+          <button type="button" data-filter="awaiting_approval">Chờ duyệt</button>
+          <button type="button" data-filter="blocked">Cần xử lý</button>
+          <button type="button" data-filter="done">Đã xong</button>
+        </div>
+        <button type="button" class="nut nho" id="bo-loc" hidden></button>
+        <div id="du-an-ds" class="du-an-ds"></div>
+      </section>
+      <section id="nhat-ky" class="khung">
+        <div class="khung-dau"><h2 data-icon="activity">Nhật ký hoạt động</h2></div>
+        <ol id="nhat-ky-ds" class="nhat-ky-ds"></ol>
+      </section>
+    </div>
+    <section id="cho-duyet" class="khung" hidden>
+      <div class="khung-dau"><h2 data-icon="check">Chờ duyệt</h2></div>
+      <div id="cho-duyet-ds" class="cho-duyet-ds"></div>
+    </section>
+
     <section id="so-do" class="khung">
       <div class="khung-dau">
-        <h2>SƠ ĐỒ NHÓM <span class="nhat">· trực tiếp</span></h2>
+        <h2 data-icon="team">Đội ngũ AI</h2>
+        <div id="dem" class="dem" aria-live="polite">
+          <span class="dem-muc xanh"><i class="cham"></i><b id="dem-dang-lam">0</b> đang làm</span>
+          <span class="dem-muc cam"><i class="cham"></i><b id="dem-ranh">0</b> rảnh tay</span>
+          <span class="dem-muc do"><i class="cham"></i><b id="dem-het">0</b> hết hạn mức</span>
+        </div>
         <div class="chu-giai">
           <span><i class="vach xanh"></i>giao việc</span>
           <span><i class="vach lam"></i>báo cáo</span>
@@ -68,21 +114,6 @@
       </div>
     </section>
 
-    <section id="cho-duyet" class="khung" hidden>
-      <div class="khung-dau"><h2>CHỜ DUYỆT</h2></div>
-      <div id="cho-duyet-ds" class="cho-duyet-ds"></div>
-    </section>
-
-    <div class="hang-duoi">
-      <section id="du-an" class="khung">
-        <div class="khung-dau"><h2>DỰ ÁN</h2></div>
-        <div id="du-an-ds" class="du-an-ds"></div>
-      </section>
-      <section id="nhat-ky" class="khung">
-        <div class="khung-dau"><h2>NHẬT KÝ <span class="nhat">· mới nhất trên cùng</span></h2></div>
-        <ol id="nhat-ky-ds" class="nhat-ky-ds"></ol>
-      </section>
-    </div>
   </div>
 
   <div id="trang-van-phong" class="trang" hidden>
@@ -175,15 +206,70 @@
         </div>
       </div>
     </section>
+    <section class="khung cai-dat">
+      <div class="khung-dau">
+        <h2 data-icon="calendar">Lịch sản xuất</h2>
+        <span id="lich-trang-thai" class="nhat"></span>
+      </div>
+      <form id="lich-form">
+        <fieldset id="lich-o" disabled>
+          <label class="truong">Giờ giao việc mỗi ngày
+            <input id="lich-gio" type="text" required placeholder="08:00, 14:00, 20:30" autocomplete="off">
+          </label>
+          <label class="truong">Giờ yên tĩnh
+            <input id="lich-yen" type="text" placeholder="22:00-06:00, 12:00-13:00" autocomplete="off">
+          </label>
+          <small>Dùng giờ địa phương trên máy chạy công ty. Mỗi mốc tạo một dự án. Các mốc trong giờ yên tĩnh sẽ chờ đến khi hết khoảng nghỉ.</small>
+          <label class="truong lich-rong">Chủ đề cho mỗi lượt
+            <textarea id="lich-chu-de" rows="2" maxlength="1000" placeholder="Để trống cho AI tự chọn đề tài"></textarea>
+          </label>
+          <label class="tat-nhac lich-rong"><input id="lich-duyet" type="checkbox" checked> Duyệt video trước khi đăng</label>
+          <small id="lich-canh-bao" hidden>Chế độ tự động có thể đăng ngay lên các kênh đã bật tự đăng.</small>
+          <div class="hang-nut lich-rong">
+            <button type="submit" id="lich-luu" class="nut chinh">Lưu lịch</button>
+            <button type="button" id="lich-goc" class="nut">Dùng lịch trong YAML</button>
+          </div>
+        </fieldset>
+        <small id="lich-nguon" role="status">Đang tải lịch…</small>
+        <button type="button" id="lich-thu-lai" class="nut nho" hidden>Tải lại lịch</button>
+      </form>
+    </section>
   </div>
 </main>
 
-<dialog id="hop-giao" class="hop">
+<dialog id="hop-kiem-tra" class="hop" aria-labelledby="kiem-tra-ten">
+  <form method="dialog">
+    <h2 id="kiem-tra-ten">Kiểm tra hệ thống</h2>
+    <div id="kiem-tra-kq" role="status"></div>
+    <div id="kiem-tra-ds"></div>
+    <small>Kiểm tra tệp và công cụ trên máy. Không gọi AI, thử đăng nhập hoặc đăng bài.</small>
+    <div class="hang-nut">
+      <button type="button" class="nut" id="kiem-tra-lai">Kiểm tra lại</button>
+      <button type="submit" class="nut chinh">Đóng</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="hop-giao" class="hop" aria-labelledby="giao-ten">
   <form id="form-giao" method="dialog">
-    <h2>Giao việc mới</h2>
-    <label class="truong">Yêu cầu
+    <h2 id="giao-ten">Giao việc mới</h2>
+    <div class="kieu-giao" role="group" aria-label="Số dự án">
+      <button type="button" id="giao-don" aria-pressed="true">Một dự án</button>
+      <button type="button" id="giao-lo" aria-pressed="false">Giao theo lô</button>
+    </div>
+    <label class="truong"><span id="giao-nhan">Yêu cầu</span>
       <textarea id="giao-yeu-cau" rows="5" placeholder="Ví dụ: Truyện ma làng quê, giọng kể rùng rợn"></textarea>
     </label>
+    <div id="giao-tep" hidden>
+      <button type="button" class="nut nho" id="giao-nhap">Thêm từ tệp TXT</button>
+      <input type="file" id="giao-txt" accept=".txt,text/plain" hidden>
+      <span id="giao-dem" role="status"></span>
+    </div>
+    <div class="mau-nhanh" id="giao-mau" aria-label="Mẫu yêu cầu">
+      <button type="button" class="nut nho" data-mau="Viết truyện bí ẩn ở một làng ven sông, mở đầu bằng một âm thanh lạ, có cú đảo bất ngờ.">Bí ẩn</button>
+      <button type="button" class="nut nho" data-mau="Kể một câu chuyện hài đời thường với lời thoại tự nhiên và kết thúc bất ngờ.">Hài hước</button>
+      <button type="button" class="nut nho" data-mau="Kể một truyện cổ tích Việt Nam theo góc nhìn mới, giọng kể nhẹ nhàng, kết thúc có hậu.">Cổ tích</button>
+    </div>
     <label class="truong">Chế độ
       <select id="giao-che-do">
         <option value="step">step · duyệt ý tưởng và truyện</option>
@@ -191,6 +277,8 @@
         <option value="auto">auto · không duyệt</option>
       </select>
     </label>
+    <small id="giao-luu-y" hidden>Chế độ auto có thể đăng ngay khi hoàn tất nếu tài khoản đã bật tự đăng.</small>
+    <div id="giao-loi" role="alert" hidden></div>
     <div class="hang-nut">
       <button type="button" id="giao-huy" class="nut">Hủy</button>
       <button type="submit" id="giao-gui" class="nut chinh">Giao</button>

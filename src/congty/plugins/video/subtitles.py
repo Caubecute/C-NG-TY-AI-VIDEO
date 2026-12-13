@@ -79,3 +79,20 @@ def write_ass(
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text("".join(lines), encoding="utf-8")
+
+
+def _srt_time(ms: int) -> str:
+    hours, rest = divmod(ms, 3600000)
+    minutes, rest = divmod(rest, 60000)
+    seconds, ms = divmod(rest, 1000)
+    return f"{hours:02d}:{minutes:02d}:{seconds:02d},{ms:03d}"
+
+
+def write_srt(chunks: list[WordTiming], out: Path) -> None:
+    """Phụ đề rời dùng cùng mốc lời kể với bản in trên hình, không gồm nhãn Phần."""
+    with out.open("w", encoding="utf-8", newline="\n") as f:
+        for i, chunk in enumerate(chunks, 1):
+            start = max(0, round(chunk.start * 1000))
+            end = max(start + 1, round(chunk.end * 1000))
+            text = " ".join(chunk.text.splitlines())
+            f.write(f"{i}\n{_srt_time(start)} --> {_srt_time(end)}\n{text}\n\n")

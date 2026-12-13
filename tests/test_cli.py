@@ -470,3 +470,33 @@ def test_ten_mien_flag_parses():
         ["--company", "x", "phuc-vu", "--ten-mien", "congty.tenmien.com"])
     assert a.ten_mien == ["congty.tenmien.com"]
     assert cli.build_parser().parse_args(["--company", "x", "phuc-vu"]).ten_mien == []
+
+
+def test_cli_rerender_only_at_video_review(cenv, capsys):
+    assert run(cenv, "giao", "truyện ma", "--che-do", "final") == 0
+    assert run(cenv, "dung-lai", "1", "phan_99") == 1
+    capsys.readouterr()
+    assert run(cenv, "dung-lai", "1", "ban_dai", "--giong", "NamMinh",
+               "--toc-do", "-10", "--tat-nhac") == 0
+    assert "awaiting_approval" in capsys.readouterr().out
+    assert run(cenv, "duyet", "1") == 0
+    assert run(cenv, "dung-lai", "1", "ban_dai") == 1
+
+
+def test_batch_file_utf8_bom_and_final_gate(cenv, tmp_path, capsys):
+    path = tmp_path / "de-tai.txt"
+    path.write_text("Mây trắng\n  MÂY   TRẮNG\n\nTrăng sáng", encoding="utf-8-sig")
+    assert run(cenv, "giao-lo", str(path)) == 0
+    assert "2 dự án, bỏ 1 dòng trùng" in capsys.readouterr().out
+    with Store(cenv / "congty.db") as store:
+        projects = store.list_projects()
+        assert [p.request for p in projects] == ["Mây trắng", "Trăng sáng"]
+        assert all(p.mode == "final" and p.status == "awaiting_approval" for p in projects)
+    assert run(cenv, "giao-lo", str(tmp_path / "missing.txt")) == 1
+
+
+def test_diagnostic_without_clips_or_worker(cenv, capsys, monkeypatch):
+    monkeypatch.setattr("congty.diagnostics.shutil.which", lambda *a, **kw: None)
+    assert run(cenv, "kiem-tra") == 2
+    lines = capsys.readouterr().out
+    assert "[Thiếu] Clip nền" in lines and "ffmpeg" in lines and "Kênh đăng" in lines

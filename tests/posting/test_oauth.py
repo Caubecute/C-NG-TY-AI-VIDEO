@@ -562,11 +562,11 @@ def test_browser_facebook_flow_end_to_end(web):
     """Chrome thật: chuyển hướng qua trang đăng nhập (giả), biểu mẫu chọn Trang gửi Origin đúng
     (Referrer-Policy không được làm Origin thành null), CSP cho phép gửi form cùng nguồn."""
     sync_api = pytest.importorskip("playwright.sync_api")
-    from pathlib import Path
-    chrome = "/usr/bin/google-chrome"
+    import shutil
+    chrome = shutil.which("google-chrome") or shutil.which("chromium")
     with sync_api.sync_playwright() as p:
         try:
-            kw = {"executable_path": chrome} if Path(chrome).exists() else {}
+            kw = {"executable_path": chrome} if chrome else {}
             b = p.chromium.launch(**kw)
         except Exception as exc:
             pytest.skip(f"Không mở được Chrome: {exc}")

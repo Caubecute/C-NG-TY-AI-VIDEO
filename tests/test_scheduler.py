@@ -411,3 +411,70 @@ def test_load_uploaders_missing_vs_broken(tmp_path, monkeypatch):
     monkeypatch.setattr(sch.importlib, "import_module", lambda name: mod)
     assert sch._load_uploaders(store) == {"youtube": up}
     store.close()
+
+
+def test_posting_while_production_is_busy(tmp_path, monkeypatch):
+    import threading
+    from congty.posting import oauth, outbox
+
+    now = datetime.now()
+    store, secrets, ids = _posting_setup(tmp_path, now.timestamp())
+    monkeypatch.setattr(oauth, "_now", lambda: now.timestamp())
+    entered, uploaded, stop = threading.Event(), threading.Event(), threading.Event()
+    calls = []
+
+    def upload(post, account, token, path, settings):
+        entered.wait(2)
+        calls.append(post.id)
+        uploaded.set()
+        return outbox.UploadResult("rid", "https://y/1")
+
+    eng = FakeEngine(Schedule(), now, store)
+    observed = []
+
+    def busy():
+        entered.set()
+        observed.append(uploaded.wait(3))
+        stop.set()
+
+    eng.resume_all = busy
+    with store:
+        serve(eng, store, stop=stop, secrets=secrets, uploaders={"youtube": upload})
+        assert observed == [True] and calls == [ids[0]]
+        assert outbox.get_post(store, ids[0]).status == "da_dang"
+        assert not any(t.name == "hang-dang" for t in threading.enumerate())
+
+
+def test_custom_plan_replaces_yaml_topic_and_review(tmp_path):
+    from congty.scheduler import set_plan
+    now = datetime(2026, 12, 12, 14)
+    with Store(tmp_path / "a.db") as store:
+        eng = FakeEngine(Schedule(enabled=True, times=["15:00"]), now, store)
+        set_plan(eng.company, store, "12:30, 12:30, 20:00", "22:00-08:00", "Cổ tích", True)
+        with store._conn:
+            store._conn.execute("UPDATE events SET ts=?", (now.timestamp() - 86400,))
+        serve(eng, store, once=True)
+        assert eng.started == [("Cổ tích", "final", True)]
+
+
+def test_posting_reconnects_after_database_open_error(tmp_path, monkeypatch):
+    import sqlite3
+    import threading
+    from congty import scheduler
+    from congty.secrets_store import SecretsStore
+
+    db = tmp_path / "reconnect.db"
+    closing, signal = threading.Event(), threading.Event()
+    attempts = []
+
+    def connect(path):
+        attempts.append(path)
+        if len(attempts) == 1:
+            raise sqlite3.OperationalError("Đang bị khóa")
+        return Store(path)
+
+    monkeypatch.setattr(scheduler, "Store", connect)
+    monkeypatch.setattr(scheduler, "_post_iteration", lambda *args: closing.set())
+    scheduler._post_loop(db, datetime.now, SecretsStore(tmp_path / "tokens.json"),
+                         {}, 0.01, signal, closing)
+    assert attempts == [db, db]

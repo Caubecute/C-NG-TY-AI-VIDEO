@@ -135,3 +135,21 @@ def test_posts_loi_count_and_server_time(env):
                 " status, created_at) VALUES (?,?,?,?,?,?,?,?)",
                 (pid, a.id, "youtube", "short", f"video/phan_0{i}.mp4", 0, status, 0))
     assert snapshot(env.engine, env.store, now)["posts_loi"] == 2
+
+
+def test_one_step_query_and_older_unfinished_project(env):
+    pid = env.engine.start("Đang chờ", "step")
+    env.engine.advance(pid)
+    for i in range(65):
+        other = env.store.create_project(env.company.id, f"Khác {i}", "auto", False)
+        env.store.set_project(other, status="done")
+    foreign = env.store.create_project("khac", "Riêng", "auto", False)
+    statements = []
+    env.store._conn.set_trace_callback(statements.append)
+    snap = snapshot(env.engine, env.store, env.clock())
+    assert snap["projects"][-1]["id"] == pid
+    assert snap["projects"][-1]["stage"] == "y_tuong"
+    assert all(p["id"] != foreign for p in snap["projects"])
+    assert len(snap["projects"]) == 51
+    assert len([q for q in statements if "FROM steps" in q]) == 1
+    assert snap["office"]["projects"][0]["room"] == "y_tuong"

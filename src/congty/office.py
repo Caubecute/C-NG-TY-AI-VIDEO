@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from .config import Step
 from .engine import DONE_AI, Engine
-from .store import Store
+from .store import Project, Store
 
 CEO = "ceo"
 LOUNGE = "nghi"
@@ -15,10 +15,11 @@ OFFICE_STATUSES = ("running", "awaiting_approval", "waiting_quota", "error")
 MAX_OFFICE_PROJECTS = 50
 
 
-def current_step(engine: Engine, pid: int) -> Step | None:
+def current_step(engine: Engine, pid: int, states: dict[str, str] | None = None) -> Step | None:
     """Bước đầu tiên chưa xong của dự án, giống thứ tự Engine._run_pipeline."""
     for step in engine.company.pipeline:
-        if engine.store.step_status(pid, step.id) not in DONE_AI:
+        status = states.get(step.id) if states is not None else engine.store.step_status(pid, step.id)
+        if status not in DONE_AI:
             return step
     return None
 
@@ -74,13 +75,13 @@ def step_room(key_to_room: dict[str, str], step: Step | None) -> str | None:
     return key_to_room.get(key)
 
 
-def office_dict(engine: Engine, store: Store, workers: list[dict], leader: dict) -> dict:
+def office_dict(engine: Engine, store: Store, workers: list[dict], leader: dict,
+                live: list[Project], stages: dict[int, Step | None]) -> dict:
     company = engine.company
     rooms_, key_to_room = _room_map(company)
-    mine = {p.id: p for p in store.list_projects() if p.company_id == company.id}
 
     def project_room(pid: int) -> str | None:
-        return step_room(key_to_room, current_step(engine, pid))
+        return step_room(key_to_room, stages.get(pid))
 
     worker_rooms: dict[str, str] = {}
     for w in [leader, *workers]:
@@ -88,13 +89,12 @@ def office_dict(engine: Engine, store: Store, workers: list[dict], leader: dict)
         room = None
         if w["status"] == "dang_lam":
             busy = store.worker_state(w["id"]).busy_project
-            if busy in mine:
+            if busy is not None:
                 room = project_room(busy)
         worker_rooms[w["id"]] = room or home
 
     projects = []
-    live = [p for p in mine.values() if p.status in OFFICE_STATUSES]
-    for p in sorted(live, key=lambda p: p.id, reverse=True)[:MAX_OFFICE_PROJECTS]:
+    for p in live:
         projects.append({"id": p.id, "title": p.title or p.request,
                          "room": project_room(p.id) or CEO,
                          "waiting": p.status == "awaiting_approval"})

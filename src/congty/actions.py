@@ -7,13 +7,14 @@ import threading
 from pathlib import Path
 
 from .engine import MODES, Engine
-from .engine_parts import parse_ideas, read_parts
+from .engine_parts import parse_briefs, parse_ideas, read_parts
+from .office import current_step
 from .posting import accounts as _acc
 from .posting import outbox as _outbox
 from .posting.oauth import redirect_uri as _redirect_uri
 from .secrets_store import SecretsStore
 from .util import now as _now
-from .scheduler import schedule_enabled as _schedule_enabled
+from .scheduler import plan_settings, schedule_enabled as _schedule_enabled, set_plan
 from .snapshot import DEFAULT_MODE, project_dict, settings_dict
 from .store import Project, Store
 
@@ -101,6 +102,16 @@ class Actions:
         self._wake()
         return {"pid": pid}
 
+    def giao_lo(self, text: str, mode: str | None) -> dict:
+        try:
+            requests, skipped = parse_briefs(text)
+        except ValueError as exc:
+            raise ActionError(str(exc)) from None
+        with self._lock:
+            ids = self.engine.start_many(requests, self._check_mode("final" if mode is None else mode))
+        self._wake()
+        return {"pids": ids, "skipped": skipped}
+
     def duyet(self, pid: int, choice: int | None = None, feedback: str | None = None) -> dict:
         with self._lock:
             p = self._project(pid)
@@ -110,6 +121,19 @@ class Actions:
                 self.engine.approve(pid, choice, feedback or None)
             except ValueError as exc:
                 raise ActionError(str(exc), 400) from None
+        self._wake()
+        return {"ok": True}
+
+    def dung_lai(self, pid: int, name: str, voice: str | None = None, rate: str | None = None,
+                 mute_music: bool = False) -> dict:
+        with self._lock:
+            p = self._project(pid)
+            if p.status != "awaiting_approval":
+                raise ActionError("Dự án không chờ duyệt video", 409)
+            try:
+                self.engine.rerender(pid, name, voice, rate, mute_music)
+            except ValueError as exc:
+                raise ActionError(str(exc)) from None
         self._wake()
         return {"ok": True}
 
@@ -133,6 +157,23 @@ class Actions:
                 raise ActionError(str(exc), 409) from None
         self._wake()
         return {"ok": True}
+
+    def lich(self) -> dict:
+        return plan_settings(self.engine.company, self.store)
+
+    def luu_lich(self, times: str = "", quiet: str = "", request: str = "",
+                 review: bool = True, reset: bool = False) -> dict:
+        with self._lock:
+            if reset:
+                self.store.set_production_plan(None)
+            else:
+                try:
+                    set_plan(self.engine.company, self.store, times, quiet, request, review)
+                except ValueError as exc:
+                    raise ActionError(str(exc)) from None
+            result = self.lich()
+        self._wake()
+        return result
 
     def cai_dat(self, default_mode: str | None = None,
                 schedule_enabled: bool | None = None,
@@ -176,7 +217,9 @@ class Actions:
         if folder is not None and folder.is_dir():
             try:
                 files = sorted(f.relative_to(folder).as_posix()
-                               for f in folder.rglob("*") if f.is_file())
+                               for f in folder.rglob("*") if f.is_file()
+                               and not any(part.startswith(("_tam", "_dung_", "_tien_do.", "_giong"))
+                                           for part in f.relative_to(folder).parts))
             except OSError:
                 files = []
             videos = [f for f in files if f.lower().endswith(".mp4")]
@@ -187,7 +230,8 @@ class Actions:
                 parts = read_parts(folder)
             except (OSError, UnicodeDecodeError):
                 parts = []
-        return {"project": project_dict(self.engine, p), "files": files, "ideas": ideas,
+        stage = current_step(self.engine, pid) if p.status not in ("done", "dropped") else None
+        return {"project": project_dict(self.engine, p, stage), "files": files, "ideas": ideas,
                 "story": story, "parts": parts, "dang_bai": dang_bai, "videos": videos}
 
     # ------------------------------------------------------------ tài khoản & ứng dụng
@@ -261,25 +305,31 @@ class Actions:
         return self.tai_khoan()
 
     # ------------------------------------------------------------ đăng bài
-    def _post_dict(self, p: _outbox.Post) -> dict:
-        a = _acc.get_account(self.store, p.account_id)
-        try:
-            proj = self.store.get_project(p.project_id)
-            ptitle = proj.title or proj.request
-        except KeyError:
-            ptitle = None
-        return {"id": p.id, "project_id": p.project_id, "project_title": ptitle,
-                "account_id": p.account_id, "account_name": a.name if a else None,
-                "platform": p.platform, "kind": p.kind, "file": p.file, "title": p.title,
-                "caption": p.caption, "scheduled_at": p.scheduled_at, "status": p.status,
-                "attempts": p.attempts, "next_try_at": p.next_try_at, "url": p.url,
-                "error": p.error, "created_at": p.created_at, "posted_at": p.posted_at}
+    def _posts(self, status: str | None = None, pid: int | None = None,
+               post_id: int | None = None) -> list[dict]:
+        """Lấy tên tài khoản, tiêu đề và bài đăng trong cùng một truy vấn."""
+        sql = """
+            SELECT b.id, b.project_id, COALESCE(NULLIF(p.title, ''), p.request) AS project_title,
+                   b.account_id, a.name AS account_name, b.platform, b.kind, b.file, b.title,
+                   b.caption, b.scheduled_at, b.status, b.attempts, b.next_try_at, b.url,
+                   b.error, b.created_at, b.posted_at
+              FROM posts b
+              JOIN projects p ON p.id=b.project_id
+              LEFT JOIN accounts a ON a.id=b.account_id
+             WHERE p.company_id=?"""
+        params: list[str | int] = [self.engine.company.id]
+        for column, value in (("status", status), ("project_id", pid), ("id", post_id)):
+            if value is not None:
+                sql += f" AND b.{column}=?"
+                params.append(value)
+        rows = self.store._conn.execute(sql + " ORDER BY b.scheduled_at, b.id", params)
+        return [dict(row) for row in rows]
 
-    def _bai(self, post_id: int) -> _outbox.Post:
-        p = _outbox.get_post(self.store, post_id)
-        if p is None:
+    def _bai(self, post_id: int) -> dict:
+        rows = self._posts(post_id=post_id)
+        if not rows:
             raise ActionError(f"Không tìm thấy bài đăng #{post_id}", 404)
-        return p
+        return rows[0]
 
     def dang(self, pid: int, account_ids: list[int]) -> dict:
         if not account_ids:
@@ -295,7 +345,7 @@ class Actions:
             ids = _outbox.enqueue_project(pid, list(dict.fromkeys(account_ids)), self.store,
                                           self.engine.clock().timestamp(),
                                           _outbox.spacing_hours(self.store))
-            posts = [self._post_dict(x) for x in _outbox.list_posts(self.store, project_id=pid)]
+            posts = self._posts(pid=pid)
         self._wake()
         return {"ids": ids, "posts": posts}
 
@@ -303,15 +353,14 @@ class Actions:
         if status is not None and status not in _outbox.STATUSES:
             raise ActionError(f"Trạng thái không hợp lệ: {status} "
                               f"(chọn {', '.join(_outbox.STATUSES)})", 400)
-        return {"posts": [self._post_dict(x)
-                          for x in _outbox.list_posts(self.store, status, pid)]}
+        return {"posts": self._posts(status, pid)}
 
     def thu_lai_bai(self, post_id: int) -> dict:
         """Bài lỗi (Thử lại: đến hạn ngay) hoặc đã hủy (Đăng lại: giữ giờ hẹn cũ, trễ thì đăng
         ở lượt tới) → chờ, đếm lại từ đầu, dùng lại chính dòng đó; vẫn theo giãn cách."""
         with self._lock:
             p = self._bai(post_id)
-            if p.status not in ("loi", "huy"):
+            if p["status"] not in ("loi", "huy"):
                 raise ActionError(f"Bài #{post_id} không bị lỗi hay bị hủy, không thử lại được",
                                   409)
             now = self.engine.clock().timestamp()
@@ -324,7 +373,7 @@ class Actions:
                     (now, post_id))
             if not cur.rowcount:
                 raise ActionError(f"Bài #{post_id} vừa đổi trạng thái, thử lại sau", 409)
-            out = self._post_dict(self._bai(post_id))
+            out = self._bai(post_id)
         self._wake()
         return {"post": out}
 
@@ -335,7 +384,7 @@ class Actions:
             raise ActionError("Đường dẫn bài đăng phải bắt đầu bằng https:// hoặc http://", 400)
         with self._lock:
             p = self._bai(post_id)
-            if p.status not in ("cho", "loi", "huy"):
+            if p["status"] not in ("cho", "loi", "huy"):
                 raise ActionError(f"Bài #{post_id} đang tải hoặc đã đăng, không đánh dấu được",
                                   409)
             now = self.engine.clock().timestamp()
@@ -346,16 +395,16 @@ class Actions:
                     (url, now, post_id))
             if not cur.rowcount:
                 raise ActionError(f"Bài #{post_id} vừa đổi trạng thái, thử lại sau", 409)
-            return {"post": self._post_dict(self._bai(post_id))}
+            return {"post": self._bai(post_id)}
 
     def huy_bai(self, post_id: int) -> dict:
         """Hủy mềm: giữ dòng với trạng thái `huy` (khóa duy nhất dự án/tài khoản/tệp vẫn còn),
         nên Đăng lại dự án hay tự đăng không xếp lại bài này. Đăng lại: thu_lai_bai."""
         with self._lock:
             p = self._bai(post_id)
-            if p.status == "huy":
+            if p["status"] == "huy":
                 raise ActionError(f"Bài #{post_id} đã hủy rồi", 409)
-            if p.status not in ("cho", "loi"):
+            if p["status"] not in ("cho", "loi"):
                 raise ActionError(f"Bài #{post_id} đang tải hoặc đã đăng, không hủy được", 409)
             with self.store._conn:
                 cur = self.store._conn.execute(
@@ -363,4 +412,4 @@ class Actions:
                     " WHERE id=? AND status IN ('cho','loi')", (post_id,))
             if not cur.rowcount:
                 raise ActionError(f"Bài #{post_id} vừa đổi trạng thái, thử lại sau", 409)
-            return {"post": self._post_dict(self._bai(post_id))}
+            return {"post": self._bai(post_id)}

@@ -9,3 +9,8 @@ companies/video_ai/nhac/*
 !companies/video_ai/nhac/.gitkeep
 companies/video_ai/gameplay/*
 !companies/video_ai/gameplay/.gitkeep
+
+# Dữ liệu dự án và các tệp tạm SQLite trên máy cá nhân
+companies/*/du_an/
+*.db-shm
+*.db-wal
