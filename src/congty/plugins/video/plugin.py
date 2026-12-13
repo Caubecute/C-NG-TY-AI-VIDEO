@@ -14,8 +14,9 @@ from congty.plugins.video.check import LONG_SIZE, SHORT_SIZE, check_one, check_o
 from congty.plugins.video.director import Direction, parse_direction
 from congty.plugins.video.gameplay import VIDEO_EXTS, candidates, pick_clip
 from congty.plugins.video.music import music_candidates, music_moods, pick_track
+from congty.plugins.video.narration import narration
 from congty.plugins.video.render import render
-from congty.plugins.video.subtitles import chunk_words, write_ass
+from congty.plugins.video.subtitles import chunk_words, write_ass, write_srt
 from congty.plugins.video.tts import synthesize
 
 
@@ -138,10 +139,13 @@ class VideoPlugin:
         if edit:
             ctx.log(f"Dựng lại {edit['name']}.mp4 · {direction.voice} · {direction.rate}")
 
-        def prepare(job: Job) -> None:
-            words = synthesize(job.text, direction.voice, direction.rate, tam / f"{job.name}.mp3")
-            write_ass(chunk_words(words, 8 if job.layout == "long" else 3),
-                      tam / f"{job.name}.ass", job.layout, label=job.label)
+        def prepare(job: Job) -> bool:
+            words, reused = narration(job.text, direction.voice, direction.rate,
+                                      tam / f"{job.name}.mp3", video_dir / "_giong", synthesize)
+            chunks = chunk_words(words, 8 if job.layout == "long" else 3)
+            write_ass(chunks, tam / f"{job.name}.ass", job.layout, label=job.label)
+            write_srt(chunks, tam / f"{job.name}.srt")
+            return reused
 
         # Chỉ chuẩn bị trước một phần. Một luồng gọi TTS, một FFmpeg, không chia
         # sẻ SQLite, bộ sinh số ngẫu nhiên hoặc nhật ký với luồng phụ.
@@ -151,7 +155,8 @@ class VideoPlugin:
                     ready = pool.submit(prepare, batch.pending[0])
                     for i, job in enumerate(batch.pending):
                         batch.save(job.name)
-                        ready.result()
+                        if ready.result():
+                            ctx.log(f"Dùng lại giọng đọc cho {job.name}")
                         if i + 1 < len(batch.pending):
                             ready = pool.submit(prepare, batch.pending[i + 1])
                         clip = pick_clip(settings.gameplay_dir, direction.mood, rng, clips)
@@ -165,6 +170,7 @@ class VideoPlugin:
                             if problem := check_one(draft, size):
                                 raise RuntimeError(f"Kiểm tra kỹ thuật không đạt: {problem}")
                             draft.replace(target)
+                        (tam / f"{job.name}.srt").replace(target.with_suffix(".srt"))
                         batch.finish(job)
                         ctx.log(f"Đã dựng {job.name}.mp4 ({len(batch.completed)}/{batch.total})")
             else:

@@ -7,14 +7,14 @@ import threading
 from pathlib import Path
 
 from .engine import MODES, Engine
-from .engine_parts import parse_ideas, read_parts
+from .engine_parts import parse_briefs, parse_ideas, read_parts
 from .office import current_step
 from .posting import accounts as _acc
 from .posting import outbox as _outbox
 from .posting.oauth import redirect_uri as _redirect_uri
 from .secrets_store import SecretsStore
 from .util import now as _now
-from .scheduler import schedule_enabled as _schedule_enabled
+from .scheduler import plan_settings, schedule_enabled as _schedule_enabled, set_plan
 from .snapshot import DEFAULT_MODE, project_dict, settings_dict
 from .store import Project, Store
 
@@ -102,6 +102,16 @@ class Actions:
         self._wake()
         return {"pid": pid}
 
+    def giao_lo(self, text: str, mode: str | None) -> dict:
+        try:
+            requests, skipped = parse_briefs(text)
+        except ValueError as exc:
+            raise ActionError(str(exc)) from None
+        with self._lock:
+            ids = self.engine.start_many(requests, self._check_mode("final" if mode is None else mode))
+        self._wake()
+        return {"pids": ids, "skipped": skipped}
+
     def duyet(self, pid: int, choice: int | None = None, feedback: str | None = None) -> dict:
         with self._lock:
             p = self._project(pid)
@@ -148,6 +158,23 @@ class Actions:
         self._wake()
         return {"ok": True}
 
+    def lich(self) -> dict:
+        return plan_settings(self.engine.company, self.store)
+
+    def luu_lich(self, times: str = "", quiet: str = "", request: str = "",
+                 review: bool = True, reset: bool = False) -> dict:
+        with self._lock:
+            if reset:
+                self.store.set_production_plan(None)
+            else:
+                try:
+                    set_plan(self.engine.company, self.store, times, quiet, request, review)
+                except ValueError as exc:
+                    raise ActionError(str(exc)) from None
+            result = self.lich()
+        self._wake()
+        return result
+
     def cai_dat(self, default_mode: str | None = None,
                 schedule_enabled: bool | None = None,
                 music_enabled: bool | None = None,
@@ -191,7 +218,7 @@ class Actions:
             try:
                 files = sorted(f.relative_to(folder).as_posix()
                                for f in folder.rglob("*") if f.is_file()
-                               and not any(part.startswith(("_tam", "_dung_", "_tien_do."))
+                               and not any(part.startswith(("_tam", "_dung_", "_tien_do.", "_giong"))
                                            for part in f.relative_to(folder).parts))
             except OSError:
                 files = []

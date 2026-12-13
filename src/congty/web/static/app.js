@@ -275,6 +275,7 @@ function route() {
   }
   if (cur === "tong-quan") scheduleEdges();
   if (cur === "van-phong") ensureOffice();
+  if (cur === "cai-dat") loadPlan();
   if (state.office.mod) state.office.mod.setActive(cur === "van-phong");
   if (state.snap) refreshPage();
 }
@@ -363,16 +364,75 @@ async function onModeChange() {
 
 async function onScheduleChange() {
   const out = await saveSetting($("lich"), { schedule_enabled: $("lich").checked });
-  if (out) toast(out.schedule_enabled ? "Đã bật lịch" : "Đã tắt lịch");
+  if (!out) return;
+  if (out.schedule_enabled) {
+    try {
+      const plan = await getJson("/api/lich");
+      if (!plan.times.length) {
+        toast("Lịch chưa có giờ chạy. Vào Cài đặt → Lịch sản xuất để thêm giờ.");
+        return;
+      }
+    } catch (e) { /* đã lưu công tắc */ }
+  }
+  toast(out.schedule_enabled ? "Đã bật lịch" : "Đã tắt lịch");
 }
 
 /* ================================================================ trang cài đặt */
+function showPlan(plan) {
+  $("lich-gio").value = plan.times.join(", ");
+  $("lich-yen").value = plan.quiet_hours.join(", ");
+  $("lich-chu-de").value = plan.request;
+  const review = $("lich-duyet");
+  review.checked = plan.review_required || plan.final_review || (!plan.custom && !plan.times.length);
+  review.disabled = !!plan.review_required;
+  $("lich-canh-bao").hidden = review.checked;
+  $("lich-goc").disabled = !plan.custom;
+  const source = plan.custom ? "Đang dùng lịch đã lưu trên máy." : "Đang dùng lịch trong company.yaml.";
+  $("lich-nguon").textContent = source + (plan.times.length ?
+    " Bật hoặc tắt lịch ở Tổng quan." : " Chưa có giờ giao việc.");
+}
+
+async function loadPlan() {
+  const fieldset = $("lich-o");
+  if (!fieldset.disabled || fieldset.dataset.loading) return;
+  fieldset.dataset.loading = "1";
+  $("lich-thu-lai").hidden = true;
+  try {
+    showPlan(await getJson("/api/lich"));
+    fieldset.disabled = false;
+  } catch (e) {
+    $("lich-nguon").textContent = "Không tải được lịch.";
+    $("lich-thu-lai").hidden = false;
+  } finally {
+    delete fieldset.dataset.loading;
+  }
+}
+
+async function savePlan(reset) {
+  const fieldset = $("lich-o");
+  if (fieldset.disabled) return;
+  fieldset.disabled = true;
+  fieldset.dataset.loading = "1";
+  const data = reset ? { reset: true } : { times: $("lich-gio").value,
+    quiet_hours: $("lich-yen").value, request: $("lich-chu-de").value,
+    final_review: $("lich-duyet").checked };
+  const plan = await postJson("/api/lich", data);
+  if (plan) {
+    showPlan(plan);
+    toast(reset ? "Đã dùng lại lịch trong company.yaml." : "Đã lưu lịch. Giữ nguyên công tắc Lịch ở Tổng quan.");
+    refreshNow();
+  }
+  fieldset.disabled = false;
+  delete fieldset.dataset.loading;
+}
+
 function formatNumber(n) {
   return String(Math.round(Number(n) * 100) / 100);
 }
 
 /** Không ghi đè ô chủ công ty đang sửa (`dang-sua`) hoặc đang gửi (`disabled`), trừ ô `force`. */
 function renderSettings(st, force) {
+  setText($("lich-trang-thai"), st.schedule_enabled ? "Lịch đang bật" : "Lịch đang tắt");
   const music = $("nhac-nen");
   if (force === music || !music.disabled) music.checked = !!st.music_enabled;
   setText($("nhac-nen-chu"), music.checked ? "bật" : "tắt");
@@ -718,18 +778,32 @@ function videoList(p, d) {
   const box = el("div", "ds-video");
   const vids = d.videos || [];
   if (!vids.length) box.append(el("div", "trong-rong", "Chưa thấy tệp video trong thư mục dự án."));
-  for (const rel of vids) box.append(videoFigure(p.id, rel, "320"));
+  for (const rel of vids) box.append(videoFigure(p.id, rel, d.files, "320"));
   return box;
 }
 
-function videoFigure(pid, rel, width) {
+function downloadLinks(pid, rel, files) {
+  const row = el("div", "tai-ban");
+  const link = (title, path) => {
+    const a = el("a", "nut nho", title);
+    a.download = baseName(path);
+    a.href = fileUrl(pid, path);
+    row.append(a);
+  };
+  link("Tải MP4", rel);
+  const subtitle = rel.slice(0, -4) + ".srt";
+  if (files && files.includes(subtitle)) link("Tải phụ đề SRT", subtitle);
+  return row;
+}
+
+function videoFigure(pid, rel, files, width) {
   const fig = el("figure");
   const v = el("video");
   v.controls = true;
   v.preload = "none";
   v.src = fileUrl(pid, rel);
   if (width) v.width = Number(width);
-  fig.append(el("figcaption", null, rel), v);
+  fig.append(el("figcaption", null, rel), v, downloadLinks(pid, rel, files));
   return fig;
 }
 
@@ -773,6 +847,7 @@ const ICONS = {
   folder: "M3 19V5h7l2 3h9v11H3z M3 11h18",
   search: "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0 M15 15l6 6",
   activity: "M2 12h5l3-9 4 18 3-9h5",
+  calendar: "M3 5h18v16H3z M3 10h18 M8 3v4 M16 3v4 M8 15h3 M14 15h2",
   team: "M14 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0 M3 21v-2a7 5 0 0 1 14 0v2 M17 5q5 3 0 6 M19 15q3 1 3 5",
   check: "M21 12a9 9 0 1 1-9-9 M9 11l3 3 9-10",
 };
@@ -879,7 +954,9 @@ function reviewVideo(p, d, card) {
   label.append(mute, "Tắt nhạc nền cho bản này");
   const submit = el("button", "nut chinh", "Dựng lại bản này");
   submit.type = "submit";
+  const preview = el("div", "xem-ban");
   const pick = () => {
+    preview.replaceChildren(player, downloadLinks(p.id, video.value, d.files));
     player.src = fileUrl(p.id, video.value);
     voice.value = rate.value = "";
     mute.checked = false;
@@ -906,7 +983,7 @@ function reviewVideo(p, d, card) {
   });
   controls.append(field("Video đang xem", video), field("Giọng đọc", voice), field("Tốc độ", rate),
     label, submit, el("small", "Các video khác được giữ nguyên. Nút Đạt duyệt cả dự án."));
-  box.append(player, controls);
+  box.append(preview, controls);
   return box;
 }
 
@@ -1511,22 +1588,123 @@ async function submitDang(pid, sec, list, mini) {
 }
 
 /* ================================================================ giao việc mới */
+let batchMode = false;
+const taskDrafts = [{ text: "", mode: "step" }, { text: "", mode: "final" }];
+
+function selectTaskMode(batch) {
+  const input = $("giao-yeu-cau");
+  const mode = $("giao-che-do");
+  taskDrafts[Number(batchMode)] = { text: input.value, mode: mode.value };
+  batchMode = batch;
+  const draft = taskDrafts[Number(batch)];
+  input.value = draft.text;
+  mode.value = draft.mode;
+  $("giao-don").setAttribute("aria-pressed", String(!batch));
+  $("giao-lo").setAttribute("aria-pressed", String(batch));
+  $("giao-mau").hidden = batch;
+  $("giao-tep").hidden = !batch;
+  $("giao-nhan").textContent = batch ? "Mỗi dòng một dự án" : "Yêu cầu";
+  input.placeholder = batch
+    ? "Bức thư gửi từ năm 2040\nChuyến tàu cuối cùng\nNgôi làng trên mây"
+    : "Ví dụ: Truyện ma làng quê, giọng kể rùng rợn";
+  input.rows = batch ? 7 : 5;
+  updateBatch();
+  input.focus();
+}
+
+function updateBatch() {
+  const text = $("giao-yeu-cau").value;
+  const lines = text.normalize("NFC").split(/\r\n?|\n/).map((s) => s.trim()).filter(Boolean);
+  const n = new Set(lines.map((s) => s.toLowerCase().replace(/\s+/g, " "))).size;
+  const long = lines.some((s) => [...s].length > 4000);
+  const invalid = n > 30 || long;
+  const count = $("giao-dem");
+  count.classList.toggle("qua-gioi-han", invalid);
+  count.textContent = long ? "Tối đa 4.000 ký tự mỗi dòng" :
+    n + "/30 dự án" + (lines.length > n ? " · Bỏ " + (lines.length - n) + " dòng trùng" : "");
+  $("giao-gui").textContent = batchMode ? "Giao " + n + " dự án" : "Giao";
+  $("giao-gui").disabled = batchMode && (invalid || !n);
+  const automatic = $("giao-che-do").value === "auto";
+  $("giao-luu-y").hidden = !automatic;
+  $("giao-loi").hidden = true;
+}
+
+async function importBriefs() {
+  const input = $("giao-txt");
+  const file = input.files[0];
+  input.value = "";
+  if (!file) return;
+  const text = $("giao-yeu-cau");
+  try {
+    if (file.size > 512 * 1024) throw new Error();
+    const lines = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer());
+    if (!$("hop-giao").open || !batchMode || text.disabled) return;
+    text.value = [text.value.trimEnd(), lines].filter(Boolean).join("\n");
+    updateBatch();
+  } catch (e) {
+    $("giao-loi").textContent = "Chọn tệp TXT mã hóa UTF-8 tối đa 512 KiB.";
+    $("giao-loi").hidden = false;
+  }
+}
+
 function openNewTask() {
   const dlg = $("hop-giao");
-  $("giao-che-do").value = state.snap ? state.snap.settings.default_mode : "step";
+  if (!batchMode) $("giao-che-do").value = state.snap ? state.snap.settings.default_mode : "step";
   if (!dlg.open) dlg.showModal();
-  $("giao-yeu-cau").focus();
+  selectTaskMode(batchMode);
 }
 
 async function submitNewTask(ev) {
   ev.preventDefault();
-  const form = $("form-giao");
-  const out = await act(form, "/api/giao", { yeu_cau: $("giao-yeu-cau").value, che_do: $("giao-che-do").value });
-  if (!out) return;
+  const input = $("giao-yeu-cau");
+  const mode = $("giao-che-do");
+  if (input.disabled || $("giao-gui").disabled) return;
+  input.disabled = mode.disabled = true;
+  const out = await act($("form-giao"), batchMode ? "/api/giao-lo" : "/api/giao",
+    { yeu_cau: input.value, che_do: mode.value });
+  input.disabled = mode.disabled = false;
+  updateBatch();
+  if (!out) {
+    const msg = $("thong-bao").firstElementChild;
+    $("giao-loi").textContent = msg ? msg.textContent : "Không giao được việc.";
+    $("giao-loi").hidden = false;
+    return;
+  }
   resetProjectFilters();
-  $("giao-yeu-cau").value = "";
+  input.value = "";
   $("hop-giao").close();
-  toast("Đã giao việc, dự án #" + out.pid);
+  if (batchMode) {
+    mode.value = "final";
+    selectTaskMode(false);
+    toast("Đã nhận " + out.pids.length + " dự án · Bỏ " + out.skipped + " dòng trùng");
+  } else toast("Đã giao việc, dự án #" + out.pid);
+}
+
+async function checkSystem() {
+  const dlg = $("hop-kiem-tra");
+  if (!dlg.open) dlg.showModal();
+  const list = $("kiem-tra-ds");
+  const summary = $("kiem-tra-kq");
+  list.replaceChildren();
+  summary.textContent = "Đang kiểm tra trên máy…";
+  $("kiem-tra-lai").disabled = true;
+  try {
+    const report = await getJson("/api/kiem-tra");
+    summary.textContent = report.missing ? "Thiếu " + report.missing + " thành phần cần thiết" :
+      "Đã đủ công cụ và tư liệu bắt buộc";
+    for (const item of report.checks) {
+      const row = el("div", "kiem-tra-dong");
+      const info = el("div");
+      info.append(el("strong", null, item.name), el("div", null, item.detail));
+      const status = item.ok ? "dat" : item.optional ? "luu-y" : "thieu";
+      row.append(info, el("span", status, item.ok ? "Đạt" : item.optional ? "Lưu ý" : "Thiếu"));
+      list.append(row);
+    }
+  } catch (e) {
+    summary.textContent = "Chưa đọc được trạng thái. Hãy kiểm tra kết nối và thử lại.";
+  } finally {
+    $("kiem-tra-lai").disabled = false;
+  }
 }
 
 /* ================================================================ trang Văn phòng */
@@ -1620,9 +1798,19 @@ function renderDetail(d, seq) {
   body.append(section("THÔNG TIN", info));
   if (p.status === "done") body.append(dangSection(p.id, seq));
   if (d.videos && d.videos.length) {
-    body.append(section("VIDEO", ...d.videos.map((rel) => videoFigure(p.id, rel))));
+    body.append(section("VIDEO", ...d.videos.map((rel) => videoFigure(p.id, rel, d.files))));
   }
-  if (d.dang_bai) body.append(section("NỘI DUNG ĐĂNG BÀI", el("pre", "truyen", d.dang_bai)));
+  if (d.dang_bai) {
+    const copy = button("Sao chép nội dung", "nho", async () => {
+      try {
+        await navigator.clipboard.writeText(d.dang_bai);
+        toast("Đã sao chép nội dung đăng bài.");
+      } catch (e) {
+        toast("Trình duyệt chưa cho phép sao chép. Hãy chọn và sao chép văn bản bên dưới.", true);
+      }
+    });
+    body.append(section("NỘI DUNG ĐĂNG BÀI", copy, el("pre", "truyen", d.dang_bai)));
+  }
   const ul = el("ul");
   for (const rel of d.files || []) {
     const li = el("li");
@@ -1672,6 +1860,10 @@ function init() {
     });
   }
   $("che-do-mac-dinh").addEventListener("change", onModeChange);
+  $("lich-form").addEventListener("submit", (e) => { e.preventDefault(); savePlan(false); });
+  $("lich-thu-lai").addEventListener("click", loadPlan);
+  $("lich-goc").addEventListener("click", () => savePlan(true));
+  $("lich-duyet").addEventListener("change", (e) => { $("lich-canh-bao").hidden = e.target.checked; });
   $("lich").addEventListener("change", onScheduleChange);
   $("nhac-nen").addEventListener("change", onMusicChange);
   $("am-luong-nhac").addEventListener("input", onVolumeInput);
@@ -1679,6 +1871,15 @@ function init() {
   $("khoang-cach-dang").addEventListener("input", () => { $("khoang-cach-dang").dataset.dangSua = "1"; });
   $("khoang-cach-dang").addEventListener("change", onGapChange);
   window.addEventListener("hashchange", route);
+  $("kiem-tra").addEventListener("click", checkSystem);
+  $("kiem-tra-lai").addEventListener("click", checkSystem);
+  $("giao-lo").addEventListener("click", () => selectTaskMode(true));
+  $("giao-don").addEventListener("click", () => selectTaskMode(false));
+  $("giao-nhap").addEventListener("click", () => $("giao-txt").click());
+  $("giao-txt").addEventListener("change", importBriefs);
+  $("giao-yeu-cau").addEventListener("input", updateBatch);
+  $("giao-che-do").addEventListener("change", updateBatch);
+  $("hop-giao").addEventListener("cancel", (e) => { if ($("giao-yeu-cau").disabled) e.preventDefault(); });
   $("nut-giao").addEventListener("click", openNewTask);
   $("form-giao").addEventListener("submit", submitNewTask);
   $("giao-huy").addEventListener("click", () => $("hop-giao").close());

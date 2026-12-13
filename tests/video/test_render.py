@@ -17,8 +17,8 @@ def test_ffmpeg_cmd_short_vertical():
     )
     assert "-stream_loop" in cmd and cmd[cmd.index("-stream_loop") + 1] == "-1"
     vf = cmd[cmd.index("-vf") + 1]
-    assert "crop=1080:1920" in vf
-    assert r"ass=C\:/x/sub.ass" in vf
+    assert vf.startswith("crop=") and ",scale=1080:1920,setsar=1," in vf
+    assert r"ass='C\:/x/sub.ass'" in vf
     assert "1:a" in cmd and "-map" in cmd
     assert cmd.index("-t") > cmd.index("a.mp3")  # output option
     assert "-shortest" in cmd and cmd[-1] == "o.mp4"
@@ -29,7 +29,7 @@ def test_ffmpeg_cmd_long_and_space_path():
         Path("c.mp4"), 0, Path("a.mp3"), Path("C:/x y/sub.ass"), 5, "long", Path("o.mp4")
     )
     vf = cmd[cmd.index("-vf") + 1]
-    assert vf.startswith("scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,")
+    assert vf.startswith("crop=") and ",scale=1920:1080,setsar=1," in vf
     assert r"ass='C\:/x y/sub.ass'" in vf
 
 
@@ -84,15 +84,16 @@ def test_missing_ffmpeg_gives_install_hint(monkeypatch):
     assert "ffprobe" in str(exc.value)
 
 
-def test_cmd_without_music_unchanged():
+def test_cmd_without_music_crops_before_scaling():
     cmd = build_ffmpeg_cmd(
         Path("clip.mp4"), 1.5, Path("a.mp3"), Path("s.ass"), 5.0, "short", Path("o.mp4"))
     assert cmd == [
         "ffmpeg", "-y", "-stream_loop", "-1", "-ss", "1.500", "-i", "clip.mp4",
         "-i", "a.mp3", "-t", "5.000", "-map", "0:v", "-map", "1:a",
-        "-vf", "scale=-2:1920,crop=1080:1920,ass=s.ass", "-c:v", "libx264",
+        "-vf", "crop=w='min(iw,ih*1080/1920)':h='min(ih,iw*1920/1080)':exact=1,"
+        "scale=1080:1920,setsar=1,ass=s.ass", "-c:v", "libx264",
         "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", "-c:a", "aac",
-        "-b:a", "160k", "-shortest", "o.mp4"]
+        "-b:a", "160k", "-shortest", "-movflags", "+faststart", "o.mp4"]
 
 
 def test_cmd_with_music_has_sidechain_and_fades():
@@ -106,3 +107,26 @@ def test_cmd_with_music_has_sidechain_and_fades():
     assert "afade=t=out:st=27.000:d=3" in fc
     assert "[aout]" in cmd and "m.mp3" in cmd
     assert "-vf" in cmd and cmd[-1] == "o.mp4"
+
+
+@needs_ffmpeg
+def test_narrow_source_and_special_subtitle_path(tmp_path):
+    from congty.plugins.video.render import probe_media
+    from congty.plugins.video.subtitles import write_ass
+    from congty.plugins.video.tts import WordTiming
+
+    folder = tmp_path / "Phim A,B [thử] O'Brien"
+    folder.mkdir()
+    clip = folder / "clip.mp4"
+    audio = folder / "voice.mp3"
+    for src, dest in (("testsrc2=size=160x400:rate=10:duration=1", clip),
+                      ("sine=frequency=440:duration=0.8", audio)):
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", src, str(dest)],
+                       check=True)
+    sub = folder / "phụ đề.ass"
+    write_ass([WordTiming("Xin chào", 0, 0.6)], sub, "short")
+    out = render(clip, random.Random(1), audio, sub, "short", folder / "a.mp4")
+    w, h, duration, audio_ok = probe_media(out)
+    assert (w, h) == (1080, 1920) and audio_ok and duration > 0
+    data = out.read_bytes()
+    assert 0 < data.index(b"moov") < data.index(b"mdat")

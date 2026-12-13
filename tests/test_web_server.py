@@ -465,3 +465,60 @@ def test_rerender_gate_validation_and_retry(srv, monkeypatch):
     srv.engine.approve(pid)
     assert srv.engine.advance(pid) == "done" and done == [pid]
     assert submit() == 409
+
+
+def test_batch_validation_and_atomic_enqueue(srv):
+    for text in [" \n ", "X" * 4001, "\n".join(map(str, range(31))), ["a"]]:
+        assert jreq(srv, "POST", "/api/giao-lo", {"yeu_cau": text})[0] == 400
+    assert not srv.wake.is_set() and not srv.store.list_projects()
+    code, data = jreq(srv, "POST", "/api/giao-lo", {
+        "yeu_cau": "\ufeffCó mây\nCÓ   MÂY\nCo may\n\nPhần cuối"})
+    assert code == 200
+    assert data == {"pids": [1, 2, 3], "skipped": 1}
+    projects = srv.store.list_projects()
+    assert srv.wake.is_set()
+    assert [p.request for p in projects] == ["Có mây", "Co may", "Phần cuối"]
+    assert len({p.folder for p in projects}) == 3
+    for p in projects:
+        assert p.mode == "final" and p.status == "running"
+        assert (Path(p.folder) / "_ngu_canh.json").exists()
+
+
+def test_private_work_files_hidden_but_subtitles_visible(srv):
+    pid, root = make_project_with_file(srv)
+    for name in ("_giong", "_tam", "_dung_test"):
+        path = root / "video" / name
+        path.mkdir(parents=True)
+        (path / "part.mp3").write_bytes(b"cache")
+        assert req(srv, "GET", f"/tep/{pid}/video/{name}/part.mp3")[0] == 404
+    (root / "video/part.srt").write_bytes(b"subtitle")
+    data = jreq(srv, "GET", f"/api/du-an/{pid}")[1]
+    assert not any(f.endswith(".mp3") for f in data["files"])
+    assert "video/part.srt" in data["files"]
+    assert req(srv, "GET", f"/tep/{pid}/video/part.srt")[2] == b"subtitle"
+
+
+def test_diagnostics_local_only(srv, monkeypatch):
+    monkeypatch.setattr("congty.diagnostics.shutil.which", lambda *a, **kw: "/secret/path")
+    monkeypatch.setattr("congty.diagnostics.preflight._has_edge_tts", lambda: True)
+    (srv.company.video.gameplay_dir / "a.MP4").write_bytes(b"clip")
+    st, data = jreq(srv, "GET", "/api/kiem-tra")
+    assert st == 200 and data["missing"] == 0
+    assert "/secret/path" not in json.dumps(data)
+    assert not srv.wake.is_set() and not srv.store.list_projects()
+
+
+def test_production_plan_validation_review_and_reset(srv):
+    initial = jreq(srv, "GET", "/api/lich")[1]
+    body = {"times": "12:00", "quiet_hours": "20:00-06:30", "request": "Truyện",
+            "final_review": True}
+    for bad in ({"times": "24:00"}, {"times": ""}, {"quiet_hours": "05:00-05:00"},
+                {"times": "05:70"}, {"quiet_hours": "19:00"}, {"final_review": 1}):
+        assert jreq(srv, "POST", "/api/lich", {**body, **bad})[0] == 400
+    assert jreq(srv, "GET", "/api/lich")[1] == initial
+    assert not srv.wake.is_set()
+    st, plan = jreq(srv, "POST", "/api/lich", body)
+    assert st == 200 and plan["custom"] and plan["times"] == ["12:00"]
+    assert srv.wake.is_set() and not srv.store.get_setting("schedule_enabled")
+    assert srv.store.last_event("schedule") is not None
+    assert jreq(srv, "POST", "/api/lich", {"reset": True})[1] == initial

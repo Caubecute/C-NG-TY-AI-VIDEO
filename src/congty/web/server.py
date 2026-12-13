@@ -15,6 +15,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from ..actions import Actions, ActionError
+from ..diagnostics import inspect_system
 from ..engine import Engine
 from ..posting import oauth
 from ..posting.http import PlatformError
@@ -351,6 +352,10 @@ def make_server(company, workers, db_path: Path, wake: threading.Event,
             if path.startswith("/static/"):
                 name = unquote(path[len("/static/"):])
                 return self._static(name)
+            if path == "/api/lich":
+                return self._guard(lambda store, engine, actions: self._json(200, actions.lich()))
+            if path == "/api/kiem-tra":
+                return self._guard(lambda store, engine, actions: self._json(200, inspect_system(engine)))
             if path == "/api/trang-thai":
                 def f(store, engine, actions):
                     self._json(200, snapshot(engine, store, clock()))
@@ -419,7 +424,9 @@ def make_server(company, workers, db_path: Path, wake: threading.Event,
             try:
                 folder = Path(p.folder).resolve()
                 target = folder.joinpath(*segs).resolve()
-                if not target.is_relative_to(folder) or not target.is_file():
+                if (not target.is_relative_to(folder) or not target.is_file()
+                        or any(s.lower().startswith(("_tam", "_dung_", "_tien_do.", "_giong"))
+                               for s in target.relative_to(folder).parts)):
                     return self._err(404, "Không tìm thấy")
                 size = target.stat().st_size
                 f = open(target, "rb")
@@ -549,7 +556,7 @@ def make_server(company, workers, db_path: Path, wake: threading.Event,
                         (self.headers.get("Sec-Fetch-Site") or "").lower() != "same-origin":
                     return self._err(403, "Nguồn gửi không hợp lệ")
                 return self._oauth_choose()
-            routes = {"/api/giao", "/api/duyet", "/api/dung-lai", "/api/bo", "/api/thu-lai", "/api/mo",
+            routes = {"/api/lich", "/api/giao", "/api/giao-lo", "/api/duyet", "/api/dung-lai", "/api/bo", "/api/thu-lai", "/api/mo",
                       "/api/cai-dat", "/api/tai-khoan/ung-dung", "/api/tai-khoan/go",
                       "/api/tai-khoan/tu-dong", "/api/tai-khoan/kiem-duyet", "/api/dang",
                       "/api/bai-dang/thu-lai", "/api/bai-dang/da-dang", "/api/bai-dang/huy"}
@@ -568,6 +575,8 @@ def make_server(company, workers, db_path: Path, wake: threading.Event,
                     if not isinstance(yc, str):
                         raise _BadRequest()
                     out = actions.giao(yc, self._opt_str(d, "che_do"))
+                elif path == "/api/giao-lo":
+                    out = actions.giao_lo(self._req_str(d, "yeu_cau"), self._opt_str(d, "che_do"))
                 elif path == "/api/duyet":
                     out = actions.duyet(self._int(d, "pid"), self._int(d, "chon", False),
                                         self._opt_str(d, "gop_y"))
@@ -601,6 +610,14 @@ def make_server(company, workers, db_path: Path, wake: threading.Event,
                     out = actions.danh_dau_da_dang(self._int(d, "id"), self._opt_str(d, "url"))
                 elif path == "/api/bai-dang/huy":
                     out = actions.huy_bai(self._int(d, "id"))
+                elif path == "/api/lich":
+                    if self._opt_bool(d, "reset"):
+                        out = actions.luu_lich(reset=True)
+                    else:
+                        out = actions.luu_lich(self._req_str(d, "times"),
+                                              self._req_str(d, "quiet_hours"),
+                                              self._req_str(d, "request"),
+                                              self._req_bool(d, "final_review"))
                 elif path == "/api/cai-dat":
                     out = actions.cai_dat(
                         self._opt_str(d, "default_mode"),

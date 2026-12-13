@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import shutil
 from datetime import datetime
 from pathlib import Path
 from typing import Callable
@@ -48,16 +49,33 @@ class Engine:
 
     # ------------------------------------------------------------ public API
     def start(self, request: str, mode: str, scheduled: bool = False) -> int:
+        return self.start_many([request], mode, scheduled)[0]
+
+    def start_many(self, requests: list[str], mode: str, scheduled: bool = False) -> list[int]:
         if mode not in MODES:
             raise ValueError(f"Chế độ không hợp lệ: {mode} (chọn step, final hoặc auto)")
-        pid = self.store.create_project(self.company.id, request, mode, scheduled)
         base = Path(self.company.dir) / "du_an"
-        folder = _unique_dir(base / f"{self.clock():%Y-%m-%d}_{slugify(request)}")
-        folder.mkdir(parents=True)
-        self.store.set_project(pid, folder=str(folder))
-        save_context(folder, load_context(folder))
-        self._log(pid, "engine", f"Bắt đầu dự án #{pid} ({mode}): {request}")
-        return pid
+        entries = []
+        try:
+            for request in requests:
+                path = base / f"{self.clock():%Y-%m-%d}_{slugify(request)}"
+                while True:
+                    folder = _unique_dir(path)
+                    try:
+                        folder.mkdir(parents=True)
+                        break
+                    except FileExistsError:  # một tiến trình khác vừa nhận việc trùng tên
+                        continue
+                entries.append((request, folder))
+                save_context(folder, load_context(folder))
+            ids = self.store.enqueue_projects(self.company.id, entries, mode, scheduled)
+        except Exception:
+            for _, folder in entries:
+                shutil.rmtree(folder, ignore_errors=True)
+            raise
+        for pid, request in zip(ids, requests):
+            self._log(pid, "engine", f"Bắt đầu dự án #{pid} ({mode}): {request}")
+        return ids
 
     def advance(self, pid: int) -> str:
         p = self.store.get_project(pid)
@@ -563,12 +581,14 @@ class Engine:
 
 
 def _unique_dir(path: Path) -> Path:
-    if not path.exists():
+    if not (path.exists() or path.is_symlink()):
         return path
     i = 2
-    while (path.parent / f"{path.name}-{i}").exists():
+    while True:
+        candidate = path.parent / f"{path.name}-{i}"
+        if not (candidate.exists() or candidate.is_symlink()):
+            return candidate
         i += 1
-    return path.parent / f"{path.name}-{i}"
 
 
 def _short_name(name: str) -> str:

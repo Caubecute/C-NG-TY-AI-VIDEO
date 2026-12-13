@@ -633,3 +633,20 @@ def test_engine_passes_settings_to_tool_context(env):
     assert env.engine.advance(pid) == "done"
     assert env.video.seen_settings["music_enabled"] == "0"
     assert env.video.seen_settings["music_volume_db"] == "-12"
+
+
+def test_batch_folder_failure_keeps_existing_projects(env, monkeypatch):
+    import congty.engine as engine
+    original = env.engine.start("Có sẵn", "step")
+    saved = engine.save_context
+
+    def fail(folder, ctx):
+        if folder.name.endswith("_loi"):
+            raise OSError("Hết dung lượng")
+        saved(folder, ctx)
+
+    monkeypatch.setattr(engine, "save_context", fail)
+    with pytest.raises(OSError):
+        env.engine.start_many(["Có sẵn", "Lỗi"], "final")
+    assert [p.id for p in env.store.list_projects()] == [original]
+    assert list((env.company.dir / "du_an").iterdir()) == [folder(env, original)]

@@ -678,3 +678,60 @@ main { padding: 26px 24px 42px; }
   .thong-bao { right: 12px; left: 12px; bottom: 12px; overflow-wrap: anywhere; }
   .ngan-ben { width: 100%; }
 }
+
+/* Giao theo lô và kiểm tra trước khi chạy */
+.xuong-ten, #kiem-tra, #giao-tep, .kiem-tra-dong, .tai-ban {
+  display: flex; align-items: center; gap: 8px;
+}
+.xuong-ten { gap: 14px; }
+#kiem-tra { padding: 6px 10px; color: var(--lam); border-color: #dbd9fa; font-weight: 600; }
+.hop { color: var(--chu); max-width: calc(100% - 24px); max-height: calc(100dvh - 32px); }
+.hop::backdrop { background: #13182f80; }
+.hop h2 { font-size: 20px; letter-spacing: -.45px; }
+.kieu-giao { display: flex; border-radius: 10px; background: var(--nen); padding: 4px; }
+.kieu-giao button {
+  flex: 1; border: none; border-radius: 7px; padding: 8px; font-weight: 600;
+  color: var(--chu-nhat); background: none; cursor: pointer;
+}
+.kieu-giao button[aria-pressed=true] { color: var(--lam); background: white; box-shadow: 0 1px 5px #1419541a; }
+#giao-tep, .kiem-tra-dong { justify-content: space-between; font-size: 13px; color: var(--chu-nhat); }
+#giao-tep, .tai-ban { flex-wrap: wrap; }
+#giao-yeu-cau { line-height: 1.6; font-size: 14px; }
+#giao-loi, .qua-gioi-han { color: #b32236; font-size: 13px; }
+#giao-luu-y { background: var(--cam-nen); color: #824d00; padding: 10px; border-radius: 8px; }
+#kiem-tra-kq { color: var(--lam); font-weight: 600; }
+.kiem-tra-dong { padding: 10px 0; border-bottom: 1px solid var(--vien); overflow-wrap: anywhere; }
+.kiem-tra-dong strong { color: var(--chu); font-size: 14px; }
+.kiem-tra-dong span { padding: 4px 9px; border-radius: 8px; font-size: 12px; font-weight: 600; flex: none; }
+.kiem-tra-dong .dat { color: #047751; background: var(--xanh-nen); }
+.kiem-tra-dong .luu-y { color: #8d5200; background: var(--cam-nen); }
+.kiem-tra-dong .thieu { color: #b32236; background: var(--do-nen); }
+#hop-kiem-tra small { color: var(--chu-nhat); }
+.xem-ban { min-width: 0; }
+.tai-ban { margin-top: 7px; }
+.tai-ban a { color: var(--lam); text-decoration: none; font-weight: 600; }
+@media (max-width: 980px) {
+  .xuong-ten { justify-content: space-between; gap: 8px; }
+  #kiem-tra span { display: none; }
+  #kiem-tra { padding: 7px; }
+}
+@media (max-width: 440px) {
+  .hop form { padding: 16px; }
+  .hop select { max-width: 100%; padding: 7px; }
+  .kieu-giao button { font-size: 13px; }
+}
+
+#lich-form { padding: 18px 20px; }
+#lich-o {
+  border: 0; padding: 0; margin: 0 0 12px; display: grid; min-width: 0;
+  grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px;
+}
+#lich-o .lich-rong, #lich-o small { grid-column: 1/-1; }
+#lich-form small { font-size: 13px; color: var(--chu-nhat); }
+#lich-form #lich-canh-bao { color: #884e07; }
+#lich-o input { min-width: 0; accent-color: var(--lam); }
+#lich-o .hang-nut { flex-wrap: wrap; }
+@media (max-width: 610px) {
+  #lich-form { padding: 14px; }
+  #lich-o { grid-template-columns: minmax(0, 1fr); }
+}

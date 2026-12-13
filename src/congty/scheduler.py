@@ -2,9 +2,15 @@
 from __future__ import annotations
 
 import importlib
+import json
+import logging
+import re
+import sqlite3
 import threading
 import time as _time
-from datetime import datetime, time as dtime, timedelta
+from datetime import datetime, time as dtime
+from pathlib import Path
+from typing import Callable
 
 from .config import Schedule
 from .engine import Engine
@@ -41,6 +47,39 @@ def schedule_enabled(company, store: Store) -> bool:
     if v in ("0", "1"):
         return v == "1"
     return bool(company.schedule.enabled)
+
+
+def _slots(text: str, quiet: bool = False) -> list[str]:
+    hhmm = r"(?:[01][0-9]|2[0-3]):[0-5][0-9]"
+    pattern = f"{hhmm}-{hhmm}" if quiet else hhmm
+    slots = sorted({s.strip() for s in text.split(",") if s.strip()})
+    if len(slots) > 24 or (not slots and not quiet):
+        raise ValueError("Chọn từ 1 đến 24 mốc giờ giao việc và tối đa 24 khoảng yên tĩnh.")
+    for slot in slots:
+        if not re.fullmatch(pattern, slot) or (quiet and slot[:5] == slot[-5:]):
+            if quiet:
+                raise ValueError("Giờ yên tĩnh cần hai mốc khác nhau, ví dụ 22:00-06:00.")
+            raise ValueError("Nhập giờ theo dạng HH:MM, cách nhau bằng dấu phẩy.")
+    return slots
+
+
+def plan_settings(company, store: Store) -> dict:
+    raw = store.get_setting("production_plan")
+    if raw:
+        plan = json.loads(raw)
+    else:
+        plan = {"times": company.schedule.times, "quiet_hours": company.schedule.quiet_hours,
+                "request": "", "final_review": company.schedule.final_review}
+    return {**plan, "custom": bool(raw), "review_required": company.schedule.final_review}
+
+
+def set_plan(company, store: Store, times: str, quiet: str, request: str, review: bool) -> None:
+    request = request.strip()
+    if len(request) > 1000 or "\x00" in request:
+        raise ValueError("Chủ đề tối đa 1.000 ký tự.")
+    plan = {"times": _slots(times), "quiet_hours": _slots(quiet, True),
+            "request": request, "final_review": review or company.schedule.final_review}
+    store.set_production_plan(json.dumps(plan, ensure_ascii=False))
 
 
 def due_runs(schedule: Schedule, last_run: datetime | None, now: datetime) -> int:
@@ -81,15 +120,18 @@ def _iteration(engine: Engine, store: Store) -> None:
     engine.resume_all()
     now = engine.clock()
     last = _last_run(store)
-    sched = engine.company.schedule
     if not schedule_enabled(engine.company, store):
-        n = 0
-    else:
-        n = due_runs(sched if sched.enabled else sched.model_copy(update={"enabled": True}), last, now)
-    for _ in range(n):
-        # ghi mốc trước khi chạy để lần sau không chạy lại nếu bị tắt máy giữa chừng
+        return
+    plan = plan_settings(engine.company, store)
+    sched = engine.company.schedule.model_copy(update={
+        "enabled": True, "times": plan["times"], "quiet_hours": plan["quiet_hours"]})
+    for _ in range(due_runs(sched, last, now)):
+        # Có thể chủ máy vừa đổi lịch trong khi xử lý dự án trước.
+        if not schedule_enabled(engine.company, store) or plan_settings(engine.company, store) != plan:
+            break
         store.add_event("schedule", f"Chạy theo lịch lúc {now:%H:%M}")
-        pid = engine.start(AUTO_REQUEST, "auto", scheduled=True)
+        mode = "final" if plan["custom"] and plan["final_review"] else "auto"
+        pid = engine.start(plan["request"] or AUTO_REQUEST, mode, scheduled=True)
         engine.advance(pid)
 
 
@@ -112,13 +154,13 @@ def _load_uploaders(store: Store) -> dict:
     return {}
 
 
-def _post_iteration(engine: Engine, store: Store, secrets: SecretsStore | None,
-                    uploaders: dict) -> None:
+def _post_iteration(clock: Callable[[], datetime], store: Store,
+                    secrets: SecretsStore | None, uploaders: dict) -> None:
     """Mỗi vòng: cảnh báo token Meta sắp hết hạn, dời bài trễ, đăng bài đến hạn."""
     if secrets is None:
         return
     _oauth.check_expiry(store, secrets)
-    now_ts = engine.clock().timestamp()
+    now_ts = clock().timestamp()
     _outbox.respace_overdue(store, now_ts, _outbox.spacing_hours(store))
     _outbox.process_due(store, secrets, uploaders, now_ts)
 
@@ -148,6 +190,39 @@ def _wait(poll_seconds: float, wake: threading.Event | None, stop: threading.Eve
             wake.clear()
 
 
+def _guarded(store: Store, label: str, step: Callable[[], None],
+             previous: str | None) -> str | None:
+    try:
+        step()
+    except Exception as exc:  # lỗi cùng nguyên nhân chỉ báo một lần cho đến khi hết
+        msg = f"{label}: {exc}"
+        if msg != previous:
+            store.add_event("error", msg)
+        return msg
+    return None
+
+
+def _post_loop(db_path: Path, clock: Callable[[], datetime], secrets: SecretsStore,
+               uploaders: dict, interval: float, signal: threading.Event,
+               closing: threading.Event) -> None:
+    # Chỉ luồng này dùng kết nối posts. Không chia sẻ engine hoặc SQLite với luồng dựng.
+    previous = None
+    while not closing.is_set():
+        try:
+            with Store(db_path) as posts:
+                while not closing.is_set():
+                    signal.clear()
+                    previous = _guarded(posts, "Lỗi khi đăng bài",
+                                        lambda: _post_iteration(clock, posts, secrets, uploaders),
+                                        previous)
+                    if not closing.is_set():
+                        signal.wait(interval)
+        except (OSError, sqlite3.Error) as exc:
+            # Bản thân việc mở CSDL hoặc ghi sự kiện có thể thất bại.
+            logging.getLogger(__name__).warning("Hàng đăng sẽ kết nối lại: %s", exc)
+            closing.wait(interval)
+
+
 def serve(engine: Engine, store: Store, poll_seconds: int = 60, once: bool = False,
           wake: threading.Event | None = None, stop: threading.Event | None = None,
           secrets: SecretsStore | None = None, uploaders: dict | None = None) -> None:
@@ -168,25 +243,33 @@ def serve(engine: Engine, store: Store, poll_seconds: int = 60, once: bool = Fal
     # đặt mốc mới nếu chưa có mốc hôm nay (bật lịch sau đó chỉ tính các giờ còn lại).
     if last is None or (not schedule_enabled(engine.company, store) and last.date() != today):
         store.add_event("schedule", "Bắt đầu phục vụ")
-    last_err: dict[str, str | None] = {"run": None, "post": None}
-    steps = (("run", "Lỗi khi phục vụ", lambda: _iteration(engine, store)),
-             ("post", "Lỗi khi đăng bài",
-              lambda: _post_iteration(engine, store, secrets, uploaders)))
+    signal, closing = threading.Event(), threading.Event()
+    worker = None
+    if not once and secrets is not None:
+        worker = threading.Thread(
+            target=_post_loop, name="hang-dang",
+            args=(store.db_path, engine.clock, secrets, uploaders,
+                  max(1, min(15, poll_seconds)), signal, closing))
+        worker.start()
+    previous = None
     try:
         while True:
-            for key, label, step in steps:  # lỗi phần đăng không chặn dự án và ngược lại
-                try:
-                    step()
-                    last_err[key] = None
-                except Exception as exc:  # noqa: BLE001 - vòng phục vụ không được chết
-                    msg = f"{label}: {exc}"
-                    if msg != last_err[key]:
-                        store.add_event("error", msg)
-                    last_err[key] = msg
-            if once or (stop is not None and stop.is_set()):
+            previous = _guarded(store, "Lỗi khi phục vụ",
+                                lambda: _iteration(engine, store), previous)
+            if once:
+                _guarded(store, "Lỗi khi đăng bài",
+                         lambda: _post_iteration(engine.clock, store, secrets, uploaders), None)
                 return
+            if stop is not None and stop.is_set():
+                return
+            signal.set()  # có thể vừa xếp thêm bài mới
             _wait(poll_seconds, wake, stop)
             if stop is not None and stop.is_set():
                 return
     except KeyboardInterrupt:
         print("Đã dừng phục vụ.")
+    finally:
+        closing.set()
+        signal.set()
+        if worker is not None:
+            worker.join()  # hoàn tất lượt tải đang chạy trước khi nhả khóa công ty

@@ -9,6 +9,29 @@ import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 
+MAX_BRIEFS = 30
+
+
+def parse_briefs(text: str) -> tuple[list[str], int]:
+    """Mỗi dòng một dự án. Giữ thứ tự và cách viết của lần xuất hiện đầu tiên."""
+    unique = {}
+    count = 0
+    for n, line in enumerate(text.lstrip("\ufeff").splitlines(), 1):
+        line = unicodedata.normalize("NFC", line.strip())
+        if not line:
+            continue
+        if len(line) > 4000 or "\x00" in line:
+            raise ValueError(f"Dòng {n} không hợp lệ. Tối đa 4.000 ký tự mỗi yêu cầu.")
+        key = " ".join(line.lower().split())
+        unique.setdefault(key, line)
+        count += 1
+        if len(unique) > MAX_BRIEFS:
+            raise ValueError(f"Mỗi lô nhận tối đa {MAX_BRIEFS} dự án khác nhau.")
+    if not unique:
+        raise ValueError("Cần ít nhất một dòng yêu cầu.")
+    return list(unique.values()), count - len(unique)
+
+
 CONTEXT_FILE = "_ngu_canh.json"
 REPLACE_TRIES = 10
 REPLACE_PAUSE = 0.05  # giây

@@ -119,6 +119,44 @@ def test_selective_render_validates_before_replacing(batch, monkeypatch):
     monkeypatch.setattr(video, "check_one", lambda *args: None)
     assert video.VideoPlugin().run(batch.ctx).ok
     assert part.read_text(encoding="utf-8") == "Bản mới"
-    assert batch.audio == [("phan_01", "vi-VN-NamMinhNeural", "+10%")] * 2
+    assert batch.audio == [("phan_01", "vi-VN-NamMinhNeural", "+10%")]  # tiếng đã lưu từ lần kiểm tra hình bị lỗi
     assert batch.render == [("phan_01", None)] * 2
     assert read_batch(batch.root)["progress"]["focus"] == "phan_01"
+    assert set(read_batch(batch.root)["files"]) == {"ban_dai", "phan_01", "phan_02"}
+
+
+def test_voice_cache_music_only_corruption_and_rate(batch, monkeypatch):
+    plugin = video.VideoPlugin()
+    assert plugin.run(batch.ctx).ok
+    output = batch.root / "video"
+    assert (output / "phan_01.srt").read_text(encoding="utf-8") == (
+        "1\n00:00:00,000 --> 00:00:01,000\nLời 1\n\n")
+    batch.audio.clear()
+    batch.ctx.settings["music_enabled"] = "0"
+    assert plugin.run(batch.ctx).ok and batch.audio == []
+    (output / "_giong/phan_01.mp3").write_bytes(b"bad")
+    (output / "_giong/phan_02.json").write_text("[]")
+    batch.ctx.settings["music_enabled"] = "1"
+    assert plugin.run(batch.ctx).ok
+    assert [r[0] for r in batch.audio] == ["phan_01", "phan_02"]
+    monkeypatch.setattr(video, "check_one", lambda *args: None)
+    batch.ctx.video_edit = {"name": "phan_01", "rate": "+15%", "revision": "x"}
+    batch.audio.clear()
+    assert plugin.run(batch.ctx).ok and len(batch.audio) == 1
+    assert batch.audio[0][2] == "+15%"
+
+
+def test_render_error_keeps_prefetched_voice_and_old_subtitle(batch, monkeypatch):
+    plugin = video.VideoPlugin()
+    assert plugin.run(batch.ctx).ok
+    batch.audio.clear()
+    batch.ctx.video_edit = {"name": "phan_01", "revision": "a"}
+    (batch.root / "kich_ban/phan_01.md").write_text("Đã chỉnh", encoding="utf-8")
+    monkeypatch.setattr(video, "check_one", lambda *args: "Lỗi")
+    assert not plugin.run(batch.ctx).ok
+    srt = batch.root / "video/phan_01.srt"
+    assert "Lời 1" in srt.read_text(encoding="utf-8")
+    monkeypatch.setattr(video, "check_one", lambda *args: None)
+    assert plugin.run(batch.ctx).ok
+    assert "Đã chỉnh" in srt.read_text(encoding="utf-8")
+    assert len(batch.audio) == 1

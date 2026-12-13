@@ -802,6 +802,7 @@ def test_studio_filters_mobile_and_review(ui):
     assert ui.engine.advance(pid) == "awaiting_approval"
     video = Path(ui.store.get_project(pid).folder) / "video"
     (video / "phan_01.mp4").write_bytes(b"test")
+    (video / "phan_01.srt").write_text("Xin chào", encoding="utf-8")
     page.set_viewport_size({"width": 360, "height": 800})
     page.goto(ui.url)
     rows = page.locator(".du-an-dong")
@@ -823,6 +824,10 @@ def test_studio_filters_mobile_and_review(ui):
     sync_api.expect(card.locator("video")).to_have_count(1)
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     card.get_by_label("Video đang xem").select_option("video/phan_01.mp4")
+    with page.expect_download() as saved:
+        card.get_by_role("link", name="Tải phụ đề SRT").click()
+    assert saved.value.suggested_filename == "phan_01.srt"
+    assert saved.value.path().read_text(encoding="utf-8") == "Xin chào"
     card.get_by_label("Giọng đọc").select_option(label="Nam Minh")
     card.get_by_label("Tốc độ").select_option("+10%")
     card.get_by_label("Tắt nhạc nền cho bản này").check()
@@ -834,4 +839,48 @@ def test_studio_filters_mobile_and_review(ui):
         "toc_do": "+10%", "tat_nhac": True}
     sync_api.expect(card).to_have_count(0)
     assert ui.store.get_project(pid).status == "running"
+    assert ui.errors == []
+
+
+def test_batch_plan_and_diagnostics_on_mobile(ui):
+    page = ui.page
+    page.set_viewport_size({"width": 360, "height": 740})
+    page.goto(ui.url)
+    page.click("#kiem-tra")
+    sync_api.expect(page.locator("#kiem-tra-ds")).to_contain_text("ffmpeg")
+    page.click("#kiem-tra-lai")
+    sync_api.expect(page.locator("#kiem-tra-ds")).to_contain_text("Kênh đăng")
+    page.get_by_role("button", name="Đóng", exact=True).click()
+    page.click("#nut-giao")
+    page.fill("#giao-yeu-cau", "Bản nháp\nnhiều dòng")
+    page.click("#giao-lo")
+    sync_api.expect(page.locator("#giao-che-do")).to_have_value("final")
+    page.fill("#giao-yeu-cau", "\n".join(str(i) for i in range(31)))
+    sync_api.expect(page.locator("#giao-gui")).to_be_disabled()
+    page.fill("#giao-yeu-cau", "Đảo mây")
+    page.set_input_files("#giao-txt", {"name": "ideas.txt", "mimeType": "text/plain",
+                                        "buffer": "ĐẢO  MÂY\r\nTruyện mới".encode("utf-8-sig")})
+    sync_api.expect(page.locator("#giao-dem")).to_have_text("2/30 dự án · Bỏ 1 dòng trùng")
+    assert page.eval_on_selector("#hop-giao", "e => e.scrollWidth <= e.clientWidth")
+    with page.expect_response(lambda r: r.url.endswith("/api/giao-lo")) as res:
+        page.click("#giao-gui")
+    assert res.value.status == 200
+    assert [p.request for p in ui.store.list_projects()[-2:]] == ["Đảo mây", "Truyện mới"]
+    page.click("#nut-giao")
+    sync_api.expect(page.locator("#giao-yeu-cau")).to_have_value("Bản nháp\nnhiều dòng")
+    page.click("#giao-huy")
+    page.goto(ui.url + "#cai-dat")
+    page.fill("#lich-gio", "18:30, 07:00, 07:00")
+    page.fill("#lich-yen", "22:00-06:30")
+    page.fill("#lich-chu-de", "Truyện hài")
+    page.check("#lich-duyet")
+    with page.expect_response(lambda r: r.url.endswith("/api/lich") and r.request.method == "POST"):
+        page.click("#lich-luu")
+    page.reload()
+    sync_api.expect(page.locator("#lich-gio")).to_have_value("07:00, 18:30")
+    sync_api.expect(page.locator("#lich-chu-de")).to_have_value("Truyện hài")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.click("#lich-goc")
+    sync_api.expect(page.locator("#lich-goc")).to_be_disabled()
+    sync_api.expect(page.locator("#lich-chu-de")).to_have_value("")
     assert ui.errors == []

@@ -12,7 +12,9 @@ from datetime import datetime
 from pathlib import Path
 
 from .config import ConfigError, load_company, load_workers
+from .diagnostics import inspect_system
 from .engine import Engine
+from .engine_parts import parse_briefs
 from .lock import EngineLock
 from .plugins import check_environment, load_builtin_plugins
 from .runner import run_worker
@@ -42,6 +44,10 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("yeu_cau", help="yêu cầu, ví dụ: \"truyện ma trường học\"")
     g.add_argument("--che-do", choices=["step", "final", "auto"], default="step",
                    help="step: duyệt ý tưởng và truyện; final: chỉ duyệt video; auto: không duyệt")
+    batch = sub.add_parser("giao-lo", help="giao nhiều dự án từ tệp UTF-8, mỗi dòng một yêu cầu")
+    batch.add_argument("tep", type=Path)
+    batch.add_argument("--che-do", choices=("step", "final", "auto"), default="final")
+    sub.add_parser("kiem-tra", help="kiểm tra lệnh AI, công cụ dựng, tư liệu và ổ đĩa")
     sub.add_parser("trang-thai", help="xem thợ, dự án và nhật ký gần đây")
     d = sub.add_parser("duyet", help="duyệt dự án đang chờ")
     d.add_argument("pid", type=int)
@@ -103,8 +109,8 @@ LOCK_BUSY = "phuc-vu đang chạy, sẽ tự làm tiếp."
 LOCK_SERVE_BUSY = ("Đã có một tiến trình congty khác đang chạy (phuc-vu hoặc một lệnh khác). "
                    "Đợi nó xong rồi chạy lại.")
 SERVING = ("phuc-vu", "bang-dieu-khien")
-ADVANCING = ("giao", "duyet", "chay", "thu-lai", "dung-lai", *SERVING)
-PREFLIGHT = ("giao", "thu-lai", "dung-lai", *SERVING)
+ADVANCING = ("giao", "giao-lo", "duyet", "chay", "thu-lai", "dung-lai", *SERVING)
+PREFLIGHT = ("giao", "giao-lo", "thu-lai", "dung-lai", *SERVING)
 
 
 def _port_busy(exc: OSError) -> bool:
@@ -192,7 +198,7 @@ def _run_locked(args, runner, clock, serve_stop, company, workers, db, server, w
 def _dispatch(args, engine: Engine, store: Store, locked: bool,
               server=None, wake=None, serve_stop=None) -> int:
     cmd = args.cmd
-    if locked and cmd in ("giao", "duyet", "chay", "thu-lai", "dung-lai"):
+    if locked and cmd in ("giao", "giao-lo", "duyet", "chay", "thu-lai", "dung-lai"):
         clear_busy(engine, store)  # chỉ người giữ khóa mới xóa cờ "đang làm" còn sót
     if cmd == "giao":
         pid = engine.start(args.yeu_cau, args.che_do)
@@ -201,6 +207,25 @@ def _dispatch(args, engine: Engine, store: Store, locked: bool,
             return 0
         status = engine.advance(pid)
         print(f"Dự án #{pid}: {_vi(status)} ({status})")
+    elif cmd == "giao-lo":
+        try:
+            text = args.tep.read_text(encoding="utf-8-sig")
+        except (OSError, UnicodeError) as exc:
+            raise ValueError(f"Không đọc được tệp UTF-8 {args.tep}: {exc}") from None
+        requests, skipped = parse_briefs(text)
+        ids = engine.start_many(requests, args.che_do)
+        print(f"Đã nhận {len(ids)} dự án, bỏ {skipped} dòng trùng.")
+        if not locked:
+            print(LOCK_BUSY)
+        for pid in ids:
+            print(f"Dự án #{pid} · {_vi(engine.advance(pid)) if locked else 'đã xếp hàng'}")
+    elif cmd == "kiem-tra":
+        report = inspect_system(engine)
+        for check in report["checks"]:
+            mark = "Đạt" if check["ok"] else ("Lưu ý" if check["optional"] else "Thiếu")
+            print(f"[{mark}] {check['name']} · {check['detail']}")
+        print("Chỉ kiểm tra trên máy, chưa thử đăng nhập hay kết nối dịch vụ.")
+        return 2 if report["missing"] else 0
     elif cmd == "trang-thai":
         _print_status(engine, store)
     elif cmd in ("duyet", "dung-lai"):

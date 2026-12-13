@@ -56,6 +56,14 @@ Phải có ít nhất một clip thì lệnh `giao` và `phuc-vu` mới chạy (
 
 ## 5. Dùng hằng ngày
 
+**Kiểm tra trước khi chạy**
+
+```powershell
+congty --company companies/video_ai kiem-tra
+```
+
+Lệnh này chạy được cả khi thiếu clip, phần mềm dựng hoặc lệnh AI. Chương trình kiểm tra các lệnh trong cấu hình, FFmpeg, ffprobe, edge-tts, số tệp nền có dữ liệu, nhạc, dung lượng trống và số tài khoản kết nối. Mã thoát 2 báo thiếu thành phần bắt buộc hoặc lỗi cấu hình. Cảnh báo ổ đĩa dưới 5 GiB chỉ là gợi ý. Kiểm tra này không xác minh đăng nhập, hạn mức trực tuyến hay chất lượng clip. Khi bảng điều khiển đang chạy, có thể bấm **Kiểm tra** cạnh **Trung tâm sản xuất**.
+
 Mọi lệnh có dạng `congty --company companies/video_ai <lệnh>`.
 
 - Giao việc mới:
@@ -81,13 +89,13 @@ Lưu ý: `--chon` và `--gop-y` không dùng chung trong một lệnh `duyet`: h
 
 ### Kiểm tra trước khi chạy
 
-Trước khi `giao`, `dung-lai`, `thu-lai` hoặc `phuc-vu`, chương trình kiểm tra: đã có ít nhất một clip gameplay, đã cài `ffmpeg` và `ffprobe`, đã cài `edge-tts`. Nếu thiếu, nó in từng vấn đề kèm cách sửa (ví dụ "Chưa có ffmpeg: chạy `winget install Gyan.FFmpeg` rồi mở lại cửa sổ dòng lệnh") và không bắt đầu việc gì. Sửa xong thì chạy lại lệnh.
+Trước khi `giao`, `giao-lo`, `dung-lai`, `thu-lai` hoặc `phuc-vu`, chương trình kiểm tra: đã có ít nhất một clip gameplay, đã cài `ffmpeg` và `ffprobe`, đã cài `edge-tts`. Nếu thiếu, nó in từng vấn đề kèm cách sửa (ví dụ "Chưa có ffmpeg: chạy `winget install Gyan.FFmpeg` rồi mở lại cửa sổ dòng lệnh") và không bắt đầu việc gì. Sửa xong thì chạy lại lệnh.
 
 ### Khi `phuc-vu` đang chạy
 
 Tại một thời điểm chỉ một tiến trình được làm tiếp dự án (chương trình dùng file khóa `companies/video_ai/congty.lock`). Nếu `phuc-vu` đang chạy nền:
 
-- `giao` chỉ ghi nhận việc mới, `duyet` chỉ ghi nhận quyết định duyệt, `dung-lai` ghi nhận video cần thay, `thu-lai` chỉ đánh dấu chạy lại, rồi in "phuc-vu đang chạy, sẽ tự làm tiếp." — `phuc-vu` sẽ làm tiếp ở lần kiểm tra kế tiếp (mỗi phút một lần, hoặc ngay khi xong việc đang làm).
+- `giao` và `giao-lo` chỉ ghi nhận việc mới, `duyet` chỉ ghi nhận quyết định duyệt, `dung-lai` ghi nhận video cần thay, `thu-lai` chỉ đánh dấu chạy lại, rồi in "phuc-vu đang chạy, sẽ tự làm tiếp." — `phuc-vu` sẽ làm tiếp ở lần kiểm tra kế tiếp (mỗi phút một lần, hoặc ngay khi xong việc đang làm).
 - `chay` không làm gì, chỉ in thông báo đó.
 - Chạy thêm một `phuc-vu` thứ hai sẽ bị từ chối. Ngược lại, nếu đang có một lệnh `giao`/`duyet`/`dung-lai`/`chay`/`thu-lai` chạy dở thì `phuc-vu` cũng từ chối: đợi lệnh đó xong rồi bật lại.
 
@@ -112,11 +120,25 @@ Trong lúc FFmpeg dựng một video, xưởng chuẩn bị giọng đọc và p
 - **Mất điện hoặc tắt chương trình**. Bật lại `phuc-vu` hoặc chạy `chay`. Nếu dự án đã báo lỗi, sửa nguyên nhân rồi bấm **Thử lại** hoặc chạy `thu-lai <số>`.
 - **Dùng lại phần đã xong**. Xưởng lưu tiến độ trong `video/_tien_do.json`. Các bản có lời đọc, thiết lập và tệp đầu ra còn khớp sẽ được giữ lại. Thay đổi kho clip hoặc nhạc phù hợp có thể khiến cả loạt cần dựng lại. Xưởng kiểm tra lại hình, tiếng và thời lượng trước khi chuyển sang bước duyệt hoặc đăng.
 - **Dựng lại một bản**. Ở bước chờ duyệt video, chọn `ban_dai` hoặc tên phần như `phan_02` (không kèm `.mp4`). Có thể chọn `--giong HoaiMy` hoặc `--giong NamMinh`, dùng `--toc-do` với một trong các mức `-10`, `-5`, `0`, `5`, `10`, `15`, `20` phần trăm và thêm `--tat-nhac` nếu cần. Nếu bỏ qua các tùy chọn, xưởng dùng chỉ dẫn của đạo diễn và cài đặt nhạc hiện tại.
+- **Giọng đọc** được lưu trong `video/_giong/` của mỗi dự án, tối đa một bản cho mỗi kịch bản. Nếu lời, giọng và tốc độ vẫn khớp, xưởng có thể dùng lại âm thanh và mốc từ sau lỗi dựng hoặc khi đổi nhạc, clip. Bản lưu hỏng sẽ được tạo lại. Có thể xóa riêng thư mục này để giải phóng dung lượng khi dự án đã dừng.
+- **Phụ đề** được xuất thành tệp SRT UTF-8 cạnh mỗi MP4 mới dựng. Phụ đề in trên hình vẫn được giữ. Bản cũ chưa có SRT cần được dựng lại nếu bạn muốn có tệp rời.
 - **Bản thay thế** có thể dùng đoạn nền hoặc nhạc khác. Xưởng chỉ thay tệp đã chọn khi bản mới đạt kiểm tra kỹ thuật. Các tệp khác giữ nguyên và các phòng AI đã duyệt không chạy lại. Dự án trở về trạng thái chờ duyệt, kể cả khi bạn bật tự đăng.
 
 ## 6. Lịch chạy và giờ yên tĩnh
 
-Trong `companies/video_ai/company.yaml`, mục `schedule`:
+**Đặt lịch ngay trên web**
+
+1. Vào **Cài đặt → Lịch sản xuất**. Điền các mốc giờ trên máy chạy công ty, ví dụ `08:00, 14:30, 20:00`. Mỗi giờ tạo một dự án. Chương trình bỏ giờ trùng và nhận tối đa 24 mốc mỗi ngày.
+2. Nếu cần, nhập khoảng nghỉ như `22:00-06:00, 12:00-13:00`. Việc đang chạy vẫn tiếp tục. Hệ thống xét lại các mốc còn trong ngày sau giờ nghỉ.
+3. Nhập chủ đề dùng chung cho từng lượt hoặc để AI tự chọn. Chọn **Duyệt video trước khi đăng** để kiểm tra từng dự án. Nếu `final_review` trong YAML là `true`, lịch luôn yêu cầu duyệt.
+4. Bấm **Lưu lịch**. Lịch được lưu trong cơ sở dữ liệu, giữ nguyên trạng thái công tắc **Lịch** ở **Tổng quan**. Nếu công tắc đang tắt, bật khi bạn sẵn sàng và giữ `phuc-vu` chạy. Thao tác lưu hoặc bật lịch sẽ bỏ qua các giờ đã qua.
+5. **Dùng lịch trong YAML** xóa phần tùy chỉnh lịch trên web và lấy lại các mốc đã nạp lúc khởi động. Công tắc bật tắt trên web vẫn có hiệu lực.
+
+Lịch sản xuất tạo dự án mới. Để giãn cách các video đăng trên từng kênh, xem [mục 11](#11-đăng-bài).
+
+**Đặt lịch qua tệp cấu hình**
+
+Bạn cũng có thể chỉnh mục `schedule` trong `companies/video_ai/company.yaml` rồi khởi động lại.
 
 ```yaml
 schedule:
@@ -158,7 +180,21 @@ Bảng điều khiển là một trang web chạy ngay trên máy bạn, để x
 
 Bấm **+ Giao việc mới**, nhập yêu cầu hoặc chọn một mẫu như **Bí ẩn**, **Hài hước**, **Cổ tích**. Chọn chế độ rồi bấm **Giao**. Chọn `final` nếu bạn muốn xem và chỉnh từng video trước khi đăng. Trên trang **Tổng quan**, bạn có thể đặt chế độ mặc định và bật hoặc tắt **Lịch**.
 
-**Theo dõi sản xuất**
+### Giao theo lô
+
+![Nhập danh sách đề tài và kiểm tra dòng trùng](docs/screenshots/giao-lo.png)
+
+1. Trong **+ Giao việc mới**, bấm **Giao theo lô**. Mỗi dòng là một dự án riêng, tối đa 4.000 ký tự mỗi dòng. Chọn **Thêm từ tệp TXT** để nối thêm dữ liệu từ [tệp mẫu](docs/de-tai.txt) hoặc tệp UTF-8 trên máy (tối đa 512 KiB).
+2. Kiểm tra số dự án trước khi giao. Chương trình bỏ dòng trống, bỏ dòng trùng trong cùng lần gửi và giữ thứ tự ban đầu. Chữ hoa, chữ thường và khoảng trắng thừa được coi như nhau. Mỗi lô tối đa 30 dự án khác nhau. Gửi lại cả lô lần nữa sẽ tạo dự án mới.
+3. Chọn chế độ chung. Mặc định của lô là `final`, mỗi dự án dừng ở bước duyệt video. Với `auto`, kênh đã bật tự đăng có thể đăng ngay khi dự án hoàn tất. Các dự án được xếp hàng theo thứ tự và có thể duyệt hoặc thử lại độc lập.
+
+Có thể giao cùng tệp bằng dòng lệnh. Nếu chưa có `phuc-vu`, lệnh sẽ xử lý lần lượt đến lúc mỗi dự án xong, chờ duyệt, chờ hạn mức hoặc gặp lỗi.
+
+```powershell
+congty --company companies/video_ai giao-lo docs/de-tai.txt --che-do final
+```
+
+### Theo dõi sản xuất
 
 - Bấm một bước trong **Luồng công việc** để tìm dự án đang ở bước đó. Bấm lại để bỏ lọc. Khi đang dựng, dòng dự án hiển thị số video xong, tệp đang xử lý và số bản đã dùng lại.
 - Ô tìm kiếm nhận tên, mã dự án hoặc nội dung yêu cầu, kể cả khi bạn gõ không dấu. Bảng hiển thị 50 dự án mới nhất cùng tối đa 50 dự án chưa kết thúc gần đây, gộp những dòng trùng. Số lượng và bộ lọc áp dụng cho danh sách này.
@@ -171,6 +207,7 @@ Bấm **+ Giao việc mới**, nhập yêu cầu hoặc chọn một mẫu như 
 - Bước **ý tưởng**: mỗi ý tưởng có một nút **Chọn**. Bấm **Chọn** là duyệt luôn ý tưởng đó, không cần bấm gì thêm.
 - Bước **truyện**: đọc truyện rồi bấm **Duyệt**.
 - Ở bước **video**, chọn bản dài hoặc phần cần xem từ **Video đang xem** rồi bấm phát. Muốn đổi giọng, tốc độ hoặc tắt nhạc riêng cho bản này, chỉnh các ô bên cạnh và bấm **Dựng lại bản này**. Xưởng sẽ dừng để bạn xem lại kết quả.
+- Bấm **Tải MP4** hoặc **Tải phụ đề SRT** dưới trình phát để lấy đúng bản đang chọn. Trong **Chi tiết**, bấm **Sao chép nội dung** để lấy phần bài đăng nếu đã có.
 - Bấm **Đạt** khi đã ưng **toàn bộ dự án**. Lúc này các tài khoản bật tự đăng có thể bắt đầu đăng theo lịch.
 - Muốn làm lại bước ý tưởng hoặc truyện: viết góp ý vào ô bên cạnh rồi bấm **Trả lại**.
 - Muốn bỏ dự án: bấm **Bỏ**, nút đổi thành "Bấm lần nữa để bỏ"; bấm thêm lần nữa trong 3 giây thì dự án mới bị bỏ (quá 3 giây nút tự trở lại như cũ). Cách này cũng dùng cho nút **Bỏ** của dự án lỗi.
@@ -312,14 +349,14 @@ Hai nền tảng dùng **chung một ứng dụng Meta** và chung một khung t
 
 ## 11. Đăng bài
 
-Thanh trên cùng có bốn trang: **Tổng quan**, **Đăng bài**, **Tài khoản**, **Cài đặt**.
+Mở **Đăng bài** trên thanh điều hướng để theo dõi các kênh.
 
 ### Thêm tài khoản, tự đăng, giãn cách
 
 ![Trang Đăng bài](docs/screenshots/dang-bai.png)
 
 - Mỗi tài khoản đã thêm hiện ở trang **Tài khoản** kèm trạng thái ("Đang hoạt động", "Đang hoạt động · còn N ngày" cho tài khoản có hạn như Instagram, "Còn N ngày" hoặc "Hết hạn trong hôm nay" khi sắp hết hạn, "Cần đăng nhập lại"), công tắc **Tự đăng** và nút **Gỡ** (bấm lần nữa để xác nhận gỡ).
-- Bật **Tự đăng** cho tài khoản nào thì **mỗi dự án vừa xong** sẽ tự xếp bài lên tài khoản đó. Tài khoản đang "Cần đăng nhập lại" vẫn được xếp bài: bài giữ ở **Chờ** và đăng sau khi bạn đăng nhập lại (xem mục 12). `phuc-vu` (hoặc bảng điều khiển đang chạy) phải đang bật thì bài mới được đăng. Việc đăng bài và việc làm dự án chạy **chung một vòng**: khi một bước dài đang chạy (ví dụ dựng video), bài đến hạn sẽ lên trễ một chút, tới khi bước đó xong (và ngược lại, lúc đang tải một video lớn thì dự án chờ).
+- Bật **Tự đăng** cho tài khoản nào thì **mỗi dự án vừa xong** sẽ tự xếp bài lên tài khoản đó. Tài khoản đang "Cần đăng nhập lại" vẫn được xếp bài: bài giữ ở **Chờ** và đăng sau khi bạn đăng nhập lại (xem mục 12). `phuc-vu` (hoặc bảng điều khiển đang chạy) phải đang bật thì bài mới được đăng. Hàng đăng có một luồng riêng, kiểm tra định kỳ khi AI hoặc FFmpeg đang bận. Giữa các lượt, luồng chờ tối đa 15 giây. Việc tải lên còn phụ thuộc mạng, thời gian xử lý của nền tảng và khoảng cách đăng. Khi dừng dịch vụ, chương trình chờ lượt tải đang chạy kết thúc trước khi nhả khóa.
 - Muốn đăng thủ công một dự án: bấm **Chi tiết** ở dòng dự án, cuối ngăn chi tiết có mục **ĐĂNG**: tick các tài khoản rồi bấm **Đăng**. Bài của dự án hiện ngay bên dưới.
 - Bài nào lên đâu: `ban_dai.mp4` đăng lên **YouTube** (video dài); mỗi `phan_XX.mp4` đăng lên **YouTube Shorts**, **TikTok**, **Facebook Reels** (Trang) và **Instagram Reels**, theo các tài khoản bạn đã thêm.
 - **Khoảng cách đăng**: video dài đăng ngay, các phần đăng lần lượt Phần 1, Phần 2, ... cách nhau một khoảng. Chỉnh ở trang **Cài đặt → Khoảng cách đăng (giờ)**, từ 0 đến 48, mặc định 3. Mỗi tài khoản có hàng riêng, ví dụ YouTube: video dài ngay, Phần 1 sau 3 giờ, Phần 2 sau 6 giờ. Bài trễ giờ (ví dụ lúc máy tắt) thì bài đầu của tài khoản đăng ngay, các bài còn lại tính giãn cách lại từ lúc đó. Khoảng cách luôn tính từ lúc bài trước **thật sự lên** (hoặc lúc bạn bấm **Đánh dấu đã đăng**), nên một bài lên trễ thì bài sau cũng lùi theo, không bao giờ hai bài sát nhau.

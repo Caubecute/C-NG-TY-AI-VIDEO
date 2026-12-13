@@ -321,24 +321,17 @@ def due_posts(store: Store, now: float, spacing: float | None = None) -> list[Po
     lần đăng THẬT gần nhất của tài khoản (`posted_at`) ít nhất `spacing` giờ (mặc định: cài đặt
     khoang_cach_dang_gio) — bài trước đăng trễ thì bài sau cũng lùi theo, không dồn."""
     step = max(0.0, float(spacing_hours(store) if spacing is None else spacing)) * 3600.0
-    last = {r[0]: float(r[1]) for r in store._conn.execute(
-        "SELECT account_id, MAX(posted_at) FROM posts WHERE posted_at IS NOT NULL"
-        " GROUP BY account_id")}
+    # Chọn đầu hàng trước khi xét giờ thử lại, để phần sau không vượt phần trước.
+    # Hai truy vấn con đều chỉ cần tra đầu/cuối chỉ mục theo tài khoản.
     rows = store._conn.execute(
-        "SELECT p.* FROM posts p JOIN accounts a ON a.id = p.account_id"
-        " WHERE p.status='cho' AND a.status='ok'"
-        " ORDER BY p.scheduled_at, p.id").fetchall()
-    seen: set[int] = set()
-    out = []
-    for r in rows:
-        if r["account_id"] in seen:
-            continue
-        seen.add(r["account_id"])
-        prev = last.get(r["account_id"])
-        if (r["scheduled_at"] <= now and (r["next_try_at"] is None or r["next_try_at"] <= now)
-                and (prev is None or now >= prev + step)):
-            out.append(_post(r))
-    return out
+        "SELECT p.*, (SELECT MAX(posted_at) FROM posts WHERE account_id=a.id) AS last_at"
+        " FROM accounts a JOIN posts p ON p.id=("
+        " SELECT id FROM posts WHERE account_id=a.id AND status='cho'"
+        " ORDER BY scheduled_at, id LIMIT 1)"
+        " WHERE a.status='ok' AND p.scheduled_at <= ?"
+        " AND (p.next_try_at IS NULL OR p.next_try_at <= ?)"
+        " ORDER BY p.scheduled_at, p.id", (now, now))
+    return [_post(r) for r in rows if r["last_at"] is None or now >= r["last_at"] + step]
 
 
 def respace_overdue(store: Store, now: float, spacing_hours: float) -> None:

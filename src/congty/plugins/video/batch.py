@@ -50,10 +50,14 @@ class Batch:
         self.completed: dict[str, dict] = {}
         self.pending: list[Job] = []
         saved = read_batch(folder).get("files")
+        self.others = {}
+        if self.focus and isinstance(saved, dict):
+            self.others = {name: data for name, data in saved.items() if name != self.focus}
         for job in jobs:
             old = saved.get(job.name) if isinstance(saved, dict) else None
             if (isinstance(old, dict) and old.get("key") == job.key and old.get("stamp")
-                    and old["stamp"] == stamp(self.target(job))):
+                    and old["stamp"] == stamp(self.target(job))
+                    and ("srt" not in old or old["srt"] == stamp(self.target(job).with_suffix(".srt")))):
                 self.completed[job.name] = old
             else:
                 self.pending.append(job)
@@ -65,8 +69,11 @@ class Batch:
     def save(self, current: str | None = None) -> None:
         progress = {"total": self.total, "done": len(self.completed),
                     "reused": self.reused, "current": current, "focus": self.focus}
-        write_json_atomic(self.root / STATE_FILE, {"files": self.completed, "progress": progress})
+        write_json_atomic(self.root / STATE_FILE,
+                          {"files": self.others | self.completed, "progress": progress})
 
     def finish(self, job: Job) -> None:
-        self.completed[job.name] = {"key": job.key, "stamp": stamp(self.target(job))}
+        target = self.target(job)
+        self.completed[job.name] = {"key": job.key, "stamp": stamp(target),
+                                    "srt": stamp(target.with_suffix(".srt"))}
         self.save()
