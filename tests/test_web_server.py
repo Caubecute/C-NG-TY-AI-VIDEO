@@ -424,3 +424,44 @@ def test_tunnel_cannot_start_oauth(tsrv):
                    headers={**CF, "Origin": f"https://{TUNNEL}",
                             "Content-Type": "application/x-www-form-urlencoded"})
     assert st == 403
+
+
+def test_rerender_gate_validation_and_retry(srv, monkeypatch):
+    pid = srv.engine.start("Truyện", "final")
+    payload = {"pid": pid, "ten": "ban_dai", "giong": "vi-VN-NamMinhNeural",
+               "toc_do": "-5%", "tat_nhac": True}
+
+    def submit(**changes):
+        return jreq(srv, "POST", "/api/dung-lai", {**payload, **changes})[0]
+
+    assert submit() == 409
+    done = []
+    srv.engine.on_project_done = done.append
+    assert srv.engine.advance(pid) == "awaiting_approval"
+    for invalid in ({"ten": "../truyen"}, {"ten": "phan_99"}, {"giong": "x"},
+                    {"toc_do": "0"}, {"tat_nhac": "yes"}):
+        assert submit(**invalid) == 400
+    seen = []
+    original = srv.video.run
+
+    def observe(ctx):
+        seen.append(ctx.video_edit)
+        return original(ctx)
+
+    monkeypatch.setattr(srv.video, "run", observe)
+    calls = len(srv.runner.calls)
+    assert submit() == 200 and srv.wake.is_set()
+    assert submit() == 409
+    assert not seen
+    srv.video.fail = "Lỗi thử"
+    assert srv.engine.advance(pid) == "error"
+    srv.video.fail = None
+    srv.engine.retry(pid)
+    assert srv.engine.advance(pid) == "awaiting_approval"
+    assert len(seen) == 2 and seen[0] == seen[1]
+    assert seen[0]["voice"] == payload["giong"] and seen[0]["mute_music"]
+    assert seen[0]["rate"] == "-5%" and seen[0]["name"] == "ban_dai"
+    assert not done and len(srv.runner.calls) == calls
+    srv.engine.approve(pid)
+    assert srv.engine.advance(pid) == "done" and done == [pid]
+    assert submit() == 409

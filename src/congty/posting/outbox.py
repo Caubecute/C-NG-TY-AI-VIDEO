@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from dataclasses import dataclass, fields
+from functools import cache
 from pathlib import Path
 from typing import Callable
 
@@ -249,7 +250,7 @@ def enqueue_project(pid: int, account_ids: list[int], store: Store, now: float,
     `spacing_hours` theo thứ tự Phần 1, 2, …, tính tiếp sau bài đang chờ cuối cùng của
     tài khoản đó (nếu có). Bài (dự án, tài khoản, tệp) đã có thì bỏ qua. Trả id các dòng mới."""
     log = log or _logger(store)
-    duration = duration or _default_duration
+    duration = cache(duration or _default_duration)  # cùng tệp, nhiều tài khoản Meta
     p = store.get_project(pid)
     folder = Path(p.folder) if p.folder else None
     if folder is None or not (folder / "video").is_dir():

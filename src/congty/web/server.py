@@ -549,7 +549,7 @@ def make_server(company, workers, db_path: Path, wake: threading.Event,
                         (self.headers.get("Sec-Fetch-Site") or "").lower() != "same-origin":
                     return self._err(403, "Nguồn gửi không hợp lệ")
                 return self._oauth_choose()
-            routes = {"/api/giao", "/api/duyet", "/api/bo", "/api/thu-lai", "/api/mo",
+            routes = {"/api/giao", "/api/duyet", "/api/dung-lai", "/api/bo", "/api/thu-lai", "/api/mo",
                       "/api/cai-dat", "/api/tai-khoan/ung-dung", "/api/tai-khoan/go",
                       "/api/tai-khoan/tu-dong", "/api/tai-khoan/kiem-duyet", "/api/dang",
                       "/api/bai-dang/thu-lai", "/api/bai-dang/da-dang", "/api/bai-dang/huy"}
@@ -571,6 +571,10 @@ def make_server(company, workers, db_path: Path, wake: threading.Event,
                 elif path == "/api/duyet":
                     out = actions.duyet(self._int(d, "pid"), self._int(d, "chon", False),
                                         self._opt_str(d, "gop_y"))
+                elif path == "/api/dung-lai":
+                    out = actions.dung_lai(self._int(d, "pid"), self._req_str(d, "ten"),
+                                           self._opt_str(d, "giong"), self._opt_str(d, "toc_do"),
+                                           self._opt_bool(d, "tat_nhac") or False)
                 elif path == "/api/bo":
                     out = actions.bo(self._int(d, "pid"))
                 elif path == "/api/thu-lai":

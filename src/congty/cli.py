@@ -47,6 +47,13 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("pid", type=int)
     d.add_argument("--chon", type=int, help="chọn ý tưởng số N")
     d.add_argument("--gop-y", help="góp ý để làm lại bước này")
+    r = sub.add_parser("dung-lai", help="dựng lại một video đang chờ duyệt")
+    r.add_argument("pid", type=int)
+    r.add_argument("ten", help="ban_dai hoặc phan_01, phan_02…")
+    r.add_argument("--giong", choices=("HoaiMy", "NamMinh"), help="mặc định theo đạo diễn")
+    r.add_argument("--toc-do", type=int, choices=(-10, -5, 0, 5, 10, 15, 20),
+                   help="phần trăm thay đổi tốc độ giọng đọc")
+    r.add_argument("--tat-nhac", action="store_true", help="bỏ nhạc nền cho bản này")
     b = sub.add_parser("bo", help="bỏ một dự án")
     b.add_argument("pid", type=int)
     t = sub.add_parser("thu-lai", help="chạy lại dự án bị lỗi (sau khi đã sửa nguyên nhân)")
@@ -81,6 +88,11 @@ def _print_status(engine: Engine, store: Store) -> None:
         print("  (chưa có)")
     for p in reversed(snap["projects"]):
         state = p["waiting"] or p["status_vi"]
+        if p.get("video"):
+            v = p["video"]
+            state += f" · {v['done']}/{v['total']} video"
+            if v.get("current"):
+                state += f" · {v['current']}"
         print(f"  #{p['id']} [{state}] {p['title'] or p['request']} - {p['folder'] or '-'}")
     print("Nhật ký gần đây:")
     for e in reversed(store.events(10)):
@@ -91,8 +103,8 @@ LOCK_BUSY = "phuc-vu đang chạy, sẽ tự làm tiếp."
 LOCK_SERVE_BUSY = ("Đã có một tiến trình congty khác đang chạy (phuc-vu hoặc một lệnh khác). "
                    "Đợi nó xong rồi chạy lại.")
 SERVING = ("phuc-vu", "bang-dieu-khien")
-ADVANCING = ("giao", "duyet", "chay", "thu-lai", *SERVING)
-PREFLIGHT = ("giao", "thu-lai", *SERVING)
+ADVANCING = ("giao", "duyet", "chay", "thu-lai", "dung-lai", *SERVING)
+PREFLIGHT = ("giao", "thu-lai", "dung-lai", *SERVING)
 
 
 def _port_busy(exc: OSError) -> bool:
@@ -180,7 +192,7 @@ def _run_locked(args, runner, clock, serve_stop, company, workers, db, server, w
 def _dispatch(args, engine: Engine, store: Store, locked: bool,
               server=None, wake=None, serve_stop=None) -> int:
     cmd = args.cmd
-    if locked and cmd in ("giao", "duyet", "chay", "thu-lai"):
+    if locked and cmd in ("giao", "duyet", "chay", "thu-lai", "dung-lai"):
         clear_busy(engine, store)  # chỉ người giữ khóa mới xóa cờ "đang làm" còn sót
     if cmd == "giao":
         pid = engine.start(args.yeu_cau, args.che_do)
@@ -191,8 +203,13 @@ def _dispatch(args, engine: Engine, store: Store, locked: bool,
         print(f"Dự án #{pid}: {_vi(status)} ({status})")
     elif cmd == "trang-thai":
         _print_status(engine, store)
-    elif cmd == "duyet":
-        engine.approve(args.pid, choice=args.chon, feedback=args.gop_y)
+    elif cmd in ("duyet", "dung-lai"):
+        if cmd == "dung-lai":
+            voice = f"vi-VN-{args.giong}Neural" if args.giong else None
+            rate = f"{args.toc_do:+d}%" if args.toc_do is not None else None
+            engine.rerender(args.pid, args.ten, voice, rate, args.tat_nhac)
+        else:
+            engine.approve(args.pid, choice=args.chon, feedback=args.gop_y)
         if not locked:
             print(f"Dự án #{args.pid}: đã ghi nhận. {LOCK_BUSY}")
             return 0

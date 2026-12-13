@@ -1,9 +1,12 @@
 """ffmpeg rendering: loop gameplay under narration with burned-in subtitles."""
 from __future__ import annotations
 
+import json
+import math
 import random
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Literal
 
@@ -37,21 +40,27 @@ def probe_duration(path: Path) -> float:
         raise RuntimeError(f"Không đọc được thời lượng của {path}") from None
 
 
-def probe_video(path: Path) -> tuple[int, int, float]:
-    """(rộng, cao, thời lượng giây) của luồng hình đầu tiên."""
-    r = _run(
-        ["ffprobe", "-v", "error", "-select_streams", "v:0",
-         "-show_entries", "stream=width,height:format=duration",
-         "-of", "default=noprint_wrappers=1", str(path)],
-        60,
-    )
+def probe_media(path: Path) -> tuple[int, int, float, bool]:
+    """Đọc cả hình, thời lượng và âm thanh bằng một lần gọi ffprobe."""
+    r = _run(["ffprobe", "-v", "error", "-show_entries",
+              "stream=codec_type,width,height:format=duration", "-of", "json", str(path)], 60)
     if r.returncode != 0:
         raise RuntimeError(f"ffprobe lỗi với {path}: {r.stderr[-800:]}")
-    info = dict(line.split("=", 1) for line in r.stdout.splitlines() if "=" in line)
     try:
-        return int(info["width"]), int(info["height"]), float(info["duration"])
-    except (KeyError, ValueError):
+        info = json.loads(r.stdout)
+        streams = info["streams"]
+        video = next(s for s in streams if s["codec_type"] == "video")
+        duration = float(info["format"]["duration"])
+        if not math.isfinite(duration):
+            raise ValueError
+        audio = any(s["codec_type"] == "audio" for s in streams)
+        return int(video["width"]), int(video["height"]), duration, audio
+    except (KeyError, TypeError, ValueError, StopIteration):
         raise RuntimeError(f"Không đọc được thông tin video {path}") from None
+
+
+def probe_video(path: Path) -> tuple[int, int, float]:
+    return probe_media(path)[:3]
 
 
 def _escape_filter_path(path: Path) -> str:
@@ -118,8 +127,13 @@ def render(
     start = rng.uniform(0, max(0.0, clip_dur - duration))
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    r = _run(build_ffmpeg_cmd(clip, start, audio, ass, duration, layout, out,
-                              music, music_volume_db), 3600)
-    if r.returncode != 0:
-        raise RuntimeError(f"ffmpeg lỗi: {r.stderr[-800:]}")
+    # Không để giao diện và hàng đăng nhìn thấy video đang ghi dở.
+    with tempfile.TemporaryDirectory(dir=out.parent, prefix="_dung_") as work:
+        draft = Path(work) / out.name
+        cmd = build_ffmpeg_cmd(clip, start, audio, ass, duration, layout, draft,
+                               music, music_volume_db)
+        r = _run(cmd, 3600)
+        if r.returncode != 0:
+            raise RuntimeError(f"ffmpeg lỗi: {r.stderr[-800:]}")
+        draft.replace(out)
     return out

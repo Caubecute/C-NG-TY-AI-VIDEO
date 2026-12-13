@@ -470,3 +470,14 @@ def test_ten_mien_flag_parses():
         ["--company", "x", "phuc-vu", "--ten-mien", "congty.tenmien.com"])
     assert a.ten_mien == ["congty.tenmien.com"]
     assert cli.build_parser().parse_args(["--company", "x", "phuc-vu"]).ten_mien == []
+
+
+def test_cli_rerender_only_at_video_review(cenv, capsys):
+    assert run(cenv, "giao", "truyện ma", "--che-do", "final") == 0
+    assert run(cenv, "dung-lai", "1", "phan_99") == 1
+    capsys.readouterr()
+    assert run(cenv, "dung-lai", "1", "ban_dai", "--giong", "NamMinh",
+               "--toc-do", "-10", "--tat-nhac") == 0
+    assert "awaiting_approval" in capsys.readouterr().out
+    assert run(cenv, "duyet", "1") == 0
+    assert run(cenv, "dung-lai", "1", "ban_dai") == 1

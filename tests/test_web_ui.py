@@ -1,5 +1,6 @@
 """Bảng điều khiển 2D chạy thật trong Chrome không giao diện (Playwright)."""
 import os
+import shutil
 import threading
 import time
 from datetime import datetime
@@ -17,7 +18,7 @@ from test_engine import env  # noqa: F401
 sync_api = pytest.importorskip("playwright.sync_api")
 
 ROOT = Path(__file__).resolve().parents[1]
-CHROME = "/usr/bin/google-chrome"
+CHROME = shutil.which("google-chrome") or shutil.which("chromium")
 IDEAS_3 = """1. **Ngôi nhà bỏ hoang**
    - Tóm tắt: Một ngôi nhà không ai dám vào.
 2. **Chiếc gương cổ**
@@ -31,7 +32,7 @@ IDEAS_3 = """1. **Ngôi nhà bỏ hoang**
 def browser():
     with sync_api.sync_playwright() as p:
         try:
-            kw = {"executable_path": CHROME} if Path(CHROME).exists() else {}
+            kw = {"executable_path": CHROME} if CHROME else {}
             b = p.chromium.launch(**kw)
         except Exception as exc:  # không có Chrome → bỏ qua, không làm đỏ cả bộ test
             pytest.skip(f"Không mở được Chrome: {exc}")
@@ -792,3 +793,45 @@ def test_app_js_uses_no_browser_dialogs():
     for bad in ("confirm(", "alert(", "prompt("):
         assert bad not in js
     assert "innerHTML" not in js
+
+
+def test_studio_filters_mobile_and_review(ui):
+    page = ui.page
+    ui.store.save_worker_state(WorkerState("gemini1"))
+    pid = ui.engine.start("Đêm ở làng quê", "final")
+    assert ui.engine.advance(pid) == "awaiting_approval"
+    video = Path(ui.store.get_project(pid).folder) / "video"
+    (video / "phan_01.mp4").write_bytes(b"test")
+    page.set_viewport_size({"width": 360, "height": 800})
+    page.goto(ui.url)
+    rows = page.locator(".du-an-dong")
+    sync_api.expect(rows).to_have_count(2)
+    page.fill("#tim-du-an", "dem o lang")
+    sync_api.expect(rows).to_have_count(1)
+    sync_api.expect(rows).to_contain_text(f"#{pid}")
+    page.click("#cac-buoc [data-stage=y_tuong]")
+    sync_api.expect(rows).to_have_count(1)
+    sync_api.expect(rows).to_contain_text(f"#{ui.pid}")
+    page.click("#bo-loc")
+    page.click("#loc-du-an [data-filter=done]")
+    sync_api.expect(rows).to_have_count(0)
+    page.get_by_role("button", name="Xóa bộ lọc").click()
+    sync_api.expect(rows).to_have_count(2)
+
+    rows.filter(has_text=f"#{pid}").get_by_role("button", name="Xem duyệt").click()
+    card = page.locator(f".duyet-the[data-pid='{pid}']")
+    sync_api.expect(card.locator("video")).to_have_count(1)
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    card.get_by_label("Video đang xem").select_option("video/phan_01.mp4")
+    card.get_by_label("Giọng đọc").select_option(label="Nam Minh")
+    card.get_by_label("Tốc độ").select_option("+10%")
+    card.get_by_label("Tắt nhạc nền cho bản này").check()
+    with page.expect_response(lambda r: r.url.endswith("/api/dung-lai")) as resp:
+        card.get_by_role("button", name="Dựng lại bản này").click()
+    assert resp.value.status == 200
+    assert resp.value.request.post_data_json == {
+        "pid": pid, "ten": "phan_01", "giong": "vi-VN-NamMinhNeural",
+        "toc_do": "+10%", "tat_nhac": True}
+    sync_api.expect(card).to_have_count(0)
+    assert ui.store.get_project(pid).status == "running"
+    assert ui.errors == []

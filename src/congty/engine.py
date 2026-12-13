@@ -5,6 +5,7 @@ import re
 from datetime import datetime
 from pathlib import Path
 from typing import Callable
+from uuid import uuid4
 
 from . import notify
 from .config import Company, Department, Step, Worker
@@ -21,7 +22,7 @@ from .util import slugify
 MODES = ("step", "final", "auto")
 MAX_REPLACEMENTS = 2
 DONE_AI = ("accepted", "approved")
-TOOL_FEEDBACK_UNSUPPORTED = "Chưa hỗ trợ làm lại video theo góp ý; dùng `bo` rồi giao lại."
+TOOL_FEEDBACK_UNSUPPORTED = "Để sửa một video, dùng `dung-lai` hoặc chọn Dựng lại bản này trên bảng điều khiển."
 MISSING_PARTS_APPROVE = ("kich_ban.md thiếu các phần ## Phần N — sửa tay rồi duyệt, "
                          "hoặc dùng --gop-y")
 
@@ -120,6 +121,35 @@ class Engine:
         save_context(folder, ctx)
         self.store.set_project(pid, status="running")
 
+    def rerender(self, pid: int, name: str, voice: str | None, rate: str | None,
+                 mute_music: bool) -> None:
+        """Đưa đúng một video trở lại xưởng. Các bước AI vẫn đã duyệt."""
+        p = self.store.get_project(pid)
+        if p.company_id != self.company.id or p.status != "awaiting_approval" or not p.folder:
+            raise ValueError("Dự án không chờ duyệt video")
+        folder = Path(p.folder)
+        ctx = load_context(folder)
+        step, kind = self._pending(pid, ctx)
+        if step.type != "tool" or step.plugin != "video" or kind != "review":
+            raise ValueError("Chỉ dựng lại được ở bước duyệt video")
+        if len(name) > 64 or not re.fullmatch(r"ban_dai|phan_[0-9]+", name):
+            raise ValueError("Tên video không hợp lệ")
+        source = folder / "truyen.md" if name == "ban_dai" else folder / "kich_ban" / f"{name}.md"
+        if not source.is_file() or not (folder / "video" / f"{name}.mp4").is_file():
+            raise ValueError("Không tìm thấy video hoặc kịch bản tương ứng")
+        if voice not in (None, "vi-VN-HoaiMyNeural", "vi-VN-NamMinhNeural"):
+            raise ValueError("Giọng đọc không hợp lệ")
+        if rate not in (None, "-10%", "-5%", "+0%", "+5%", "+10%", "+15%", "+20%"):
+            raise ValueError("Tốc độ đọc không hợp lệ")
+        ctx["video_edit"] = {"name": name, "voice": voice, "rate": rate,
+                             "mute_music": mute_music, "revision": uuid4().hex}
+        ctx["pending"] = None
+        save_context(folder, ctx)
+        self.store.record_step(pid, step.id, "returned", self._attempt(ctx, step), None,
+                               None, f"Dựng lại {name}.mp4")
+        self.store.set_project(pid, status="running")
+        self._log(pid, "approval", f"Đã xếp lịch dựng lại {name}.mp4 cho dự án #{pid}")
+
     def reject(self, pid: int) -> None:
         p = self.store.get_project(pid)
         self.store.set_project(pid, status="dropped")
@@ -150,9 +180,8 @@ class Engine:
         self._log(pid, "engine", f"Thử lại dự án #{pid} (lỗi trước: {p.error})")
 
     def resume_all(self) -> None:
-        for p in self.store.list_projects():
-            if p.company_id == self.company.id and p.status in ("running", "waiting_quota"):
-                self.advance(p.id)
+        for p in self.store.company_projects(self.company.id, ("running", "waiting_quota")):
+            self.advance(p.id)
 
     # ------------------------------------------------------------ pipeline
     def _run_pipeline(self, pid: int) -> bool:
@@ -200,14 +229,15 @@ class Engine:
             result = plugin.run(ToolContext(
                 self.company, folder,
                 log=lambda msg: notify.log(self.store, step.id, msg, p.id, project_folder=folder),
-                settings=self.store.all_settings()))
+                settings=self.store.all_settings(), video_edit=ctx["video_edit"]))
         except Exception as e:  # plugin lỗi bất ngờ: không để lọt traceback
             self._fail(p.id, f"Bước {step.id} lỗi: {e}")
         if not result.ok:
             self._fail(p.id, f"Bước {step.id} lỗi: {result.error}")
         ctx["last_stall"] = None  # đã tiến thêm một bước
         save_context(folder, ctx)
-        if self._gate(p, step):
+        if self._gate(p, step) or ctx["video_edit"]:
+            ctx["video_edit"] = {}
             # Chủ dự án duyệt thành phẩm (đã dựng xong), không duyệt trước khi dựng.
             done = getattr(plugin, "done_message", None) or f"Bước {step.id} xong"
             self._await(p, step, ctx, "review",

@@ -25,6 +25,7 @@ def _default_context() -> dict:
         "returns": {},             # step_id -> số lần trưởng nhóm trả về
         "excluded": [],            # ý tưởng không dùng lại (đổi ý tưởng khi chạy theo lịch)
         "pending": None,           # {"step": id, "kind": "gate" | "escalation"}
+        "video_edit": {},           # chỉ dựng lại tệp này, giữ qua lần thử lại
         "last_stall": None,        # thông báo hết hạn mức gần nhất (để không toast lặp lại)
     }
 
@@ -49,8 +50,11 @@ def load_context(folder: Path) -> dict:
 def save_context(folder: Path, ctx: dict) -> None:
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
-    path = folder / CONTEXT_FILE
-    tmp = folder / (CONTEXT_FILE + ".tmp")
+    write_json_atomic(folder / CONTEXT_FILE, ctx)
+
+
+def write_json_atomic(path: Path, ctx: dict) -> None:
+    tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(json.dumps(ctx, ensure_ascii=False, indent=2), encoding="utf-8")
     # Windows: thay tệp đang được luồng khác (bảng điều khiển) đọc sẽ lỗi PermissionError
     # trong chốc lát → thử lại vài lần rồi mới báo lỗi.

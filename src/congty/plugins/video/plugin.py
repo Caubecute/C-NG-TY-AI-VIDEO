@@ -4,14 +4,16 @@ from __future__ import annotations
 import random
 import re
 import shutil
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from congty.plugins import ToolContext, ToolResult
-from congty.plugins.video.check import check_outputs
-from congty.plugins.video.director import Direction, parse_direction
 from congty.plugins.video import preflight
-from congty.plugins.video.gameplay import pick_clip
-from congty.plugins.video.music import music_moods, pick_track
+from congty.plugins.video.batch import Batch, Job, digest, stamp
+from congty.plugins.video.check import LONG_SIZE, SHORT_SIZE, check_one, check_outputs
+from congty.plugins.video.director import Direction, parse_direction
+from congty.plugins.video.gameplay import VIDEO_EXTS, candidates, pick_clip
+from congty.plugins.video.music import music_candidates, music_moods, pick_track
 from congty.plugins.video.render import render
 from congty.plugins.video.subtitles import chunk_words, write_ass
 from congty.plugins.video.tts import synthesize
@@ -98,43 +100,100 @@ class VideoPlugin:
         mdir = music_dir(ctx.company)
         video_dir = folder / "video"
         tam = video_dir / "_tam"
-        tam.mkdir(parents=True, exist_ok=True)
-        files: list[Path] = []
-
-        jobs = [("ban_dai", story, "long", 8, None)]
-        for p in parts:
-            m = re.search(r"phan_(\d+)", p.stem)
-            n = int(m.group(1)) if m else len(jobs)
-            jobs.append((p.stem, p, "short", 3, f"Phần {n}"))
-
-        for name, src, layout, per_chunk, label in jobs:
+        # Mỗi kho chỉ duyệt một lần. Khi tư liệu hoặc cấu hình thay đổi, dựng lại
+        # để không ghép video từ hai bộ đầu vào khác nhau sau một lần gián đoạn.
+        clips = candidates(Path(settings.gameplay_dir), VIDEO_EXTS, direction.mood)
+        edit = ctx.video_edit
+        if edit:
+            direction.voice = edit.get("voice") or direction.voice
+            direction.rate = edit.get("rate") or direction.rate
+            if edit.get("mute_music"):
+                use_music = False
+        tracks = music_candidates(mdir, direction.music) if use_music else []
+        base = digest(1, vars(direction), music_db if tracks else None, edit,
+                      [(str(p), stamp(p)) for p in clips + tracks])
+        jobs: list[Job] = []
+        for src in [story, *parts]:
+            name = "ban_dai" if src == story else src.stem
+            if edit and name != edit["name"]:
+                continue
             text = clean_narration(src.read_text(encoding="utf-8"))
             if not text:
                 raise ValueError(f"Nội dung rỗng: {src.name}")
-            audio = tam / f"{name}.mp3"
-            ass = tam / f"{name}.ass"
-            words = synthesize(text, direction.voice, direction.rate, audio)
-            write_ass(chunk_words(words, per_chunk), ass, layout, label=label)
-            clip = pick_clip(settings.gameplay_dir, direction.mood, rng)
-            target = video_dir / f"{name}.mp4"
-            track = pick_track(mdir, direction.music, rng) if use_music else None
-            if track is None:
-                out = render(clip, rng, audio, ass, layout, target)
-            else:
-                try:
-                    out = render(clip, rng, audio, ass, layout, target,
-                                 music=track, music_volume_db=music_db)
-                except RuntimeError as e:
-                    reason = " ".join(str(e).split())[-160:]
-                    ctx.log(f"Bỏ nhạc nền cho {target.name}: {reason}")
-                    out = render(clip, rng, audio, ass, layout, target)
-            ctx.log(f"Đã dựng {out.name}")
-            files.append(out)
+            label = None
+            if src != story:
+                m = re.fullmatch(r"phan_(\d+)", name)
+                if not m:
+                    raise ValueError(f"Tên phần không hợp lệ: {src.name}")
+                label = f"Phần {int(m.group(1))}"
+            jobs.append(Job(name, text, "long" if src == story else "short",
+                            label, digest(base, name, text)))
+        if not jobs:
+            raise ValueError("Không tìm thấy kịch bản cần dựng lại")
 
-        shutil.rmtree(tam, ignore_errors=True)
-        problems = check_outputs(folder)
-        if problems:
-            return ToolResult(ok=False, files=files,
-                              error="Kiểm tra kỹ thuật không đạt: " + "; ".join(problems))
-        ctx.log("Kiểm tra kỹ thuật: đạt")
-        return ToolResult(ok=True, files=files)
+        tam.mkdir(parents=True, exist_ok=True)
+        batch = Batch(folder, jobs)
+        if batch.reused:
+            ctx.log(f"Dùng lại {batch.reused}/{batch.total} video đã dựng")
+        if edit:
+            ctx.log(f"Dựng lại {edit['name']}.mp4 · {direction.voice} · {direction.rate}")
+
+        def prepare(job: Job) -> None:
+            words = synthesize(job.text, direction.voice, direction.rate, tam / f"{job.name}.mp3")
+            write_ass(chunk_words(words, 8 if job.layout == "long" else 3),
+                      tam / f"{job.name}.ass", job.layout, label=job.label)
+
+        # Chỉ chuẩn bị trước một phần. Một luồng gọi TTS, một FFmpeg, không chia
+        # sẻ SQLite, bộ sinh số ngẫu nhiên hoặc nhật ký với luồng phụ.
+        try:
+            if batch.pending:
+                with ThreadPoolExecutor(max_workers=1, thread_name_prefix="giong-doc") as pool:
+                    ready = pool.submit(prepare, batch.pending[0])
+                    for i, job in enumerate(batch.pending):
+                        batch.save(job.name)
+                        ready.result()
+                        if i + 1 < len(batch.pending):
+                            ready = pool.submit(prepare, batch.pending[i + 1])
+                        clip = pick_clip(settings.gameplay_dir, direction.mood, rng, clips)
+                        track = pick_track(mdir, direction.music, rng, tracks)
+                        target = batch.target(job)
+                        draft = tam / target.name if edit else target
+                        self._render(ctx, job, clip, track, music_db, tam, draft, rng)
+                        if edit:
+                            # Giữ nguyên bản đang duyệt tới khi bản thay thế đạt kiểm tra.
+                            size = LONG_SIZE if job.layout == "long" else SHORT_SIZE
+                            if problem := check_one(draft, size):
+                                raise RuntimeError(f"Kiểm tra kỹ thuật không đạt: {problem}")
+                            draft.replace(target)
+                        batch.finish(job)
+                        ctx.log(f"Đã dựng {job.name}.mp4 ({len(batch.completed)}/{batch.total})")
+            else:
+                batch.save()
+            problems = check_outputs(folder)
+            files = [batch.target(job) for job in jobs]
+            if problems:
+                # Bản hỏng không được đánh dấu xong ở lần thử tiếp theo.
+                for job in jobs:
+                    size = LONG_SIZE if job.layout == "long" else SHORT_SIZE
+                    if check_one(batch.target(job), size):
+                        batch.completed.pop(job.name, None)
+                batch.save()
+                return ToolResult(ok=False, files=files,
+                                  error="Kiểm tra kỹ thuật không đạt: " + "; ".join(problems))
+            ctx.log("Kiểm tra kỹ thuật: đạt")
+            return ToolResult(ok=True, files=files)
+        finally:
+            shutil.rmtree(tam, ignore_errors=True)
+
+    @staticmethod
+    def _render(ctx: ToolContext, job: Job, clip: Path, track: Path | None,
+                music_db: float, tam: Path, target: Path, rng: random.Random) -> None:
+        args = (clip, rng, tam / f"{job.name}.mp3", tam / f"{job.name}.ass", job.layout, target)
+        if track is not None:
+            try:
+                render(*args, music=track, music_volume_db=music_db)
+                return
+            except RuntimeError as exc:
+                reason = " ".join(str(exc).split())[-160:]
+                ctx.log(f"Bỏ nhạc nền cho {target.name}: {reason}")
+        render(*args)

@@ -14,6 +14,7 @@ class ToolContext:
     project_folder: Path
     log: Callable[[str], None]
     settings: dict[str, str] = field(default_factory=dict)
+    video_edit: dict = field(default_factory=dict)
 
 
 @dataclass

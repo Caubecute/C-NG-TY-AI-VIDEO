@@ -74,6 +74,10 @@ CREATE TABLE IF NOT EXISTS posts (
   attempts INTEGER NOT NULL DEFAULT 0, next_try_at REAL, remote_id TEXT, url TEXT, error TEXT,
   created_at REAL NOT NULL, posted_at REAL,
   UNIQUE(project_id, account_id, file));
+CREATE INDEX IF NOT EXISTS projects_company ON projects(company_id, id);
+CREATE INDEX IF NOT EXISTS projects_status ON projects(company_id, status, id);
+CREATE INDEX IF NOT EXISTS steps_latest ON steps(pid, step_id, id);
+CREATE INDEX IF NOT EXISTS events_kind ON events(kind, id);
 CREATE INDEX IF NOT EXISTS posts_status ON posts(status, scheduled_at);
 """
 
@@ -145,6 +149,31 @@ class Store:
         else:
             rows = self._conn.execute("SELECT * FROM projects WHERE status=? ORDER BY id", (status,)).fetchall()
         return [self._project(r) for r in rows]
+
+    def company_projects(self, company_id: str, statuses: tuple[str, ...] = (),
+                         latest: int | None = None) -> list[Project]:
+        sql = "SELECT * FROM projects WHERE company_id=?"
+        params: list[str | int] = [company_id, *statuses]
+        if statuses:
+            sql += " AND status IN (" + ",".join("?" for _ in statuses) + ")"
+        if latest is None:
+            sql += " ORDER BY id"
+        else:
+            sql += " ORDER BY id DESC LIMIT ?"
+            params.append(latest)
+        return [self._project(r) for r in self._conn.execute(sql, params)]
+
+    def step_states(self, pids: list[int]) -> dict[int, dict[str, str]]:
+        """Đọc bước mới nhất của từng dự án trong một lượt cho cả hai giao diện."""
+        states = {pid: {} for pid in pids}
+        if pids:
+            marks = ",".join("?" for _ in pids)
+            rows = self._conn.execute(
+                "SELECT pid, step_id, status FROM steps WHERE id IN ("
+                f"SELECT MAX(id) FROM steps WHERE pid IN ({marks}) GROUP BY pid, step_id)", pids)
+            for row in rows:
+                states[row["pid"]][row["step_id"]] = row["status"]
+        return states
 
     # steps
     def record_step(self, pid: int, step_id: str, status: str, attempt: int, worker_id: str | None,

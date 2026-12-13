@@ -253,7 +253,7 @@ def test_final_mode_video_feedback_not_supported_and_drop(env):
     assert e.advance(pid) == "awaiting_approval"
     with pytest.raises(ValueError) as exc:
         e.approve(pid, feedback="làm lại video")
-    assert str(exc.value) == "Chưa hỗ trợ làm lại video theo góp ý; dùng `bo` rồi giao lại."
+    assert "dung-lai" in str(exc.value)
     assert env.store.get_project(pid).status == "awaiting_approval"
     e.reject(pid)
     assert env.store.get_project(pid).status == "dropped"
